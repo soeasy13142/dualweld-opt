@@ -136,5 +136,6 @@ class DualArmClosedChain:
         n_norm = float(np.linalg.norm(n_world))
         if n_norm < 1e-12:
             raise ValueError("sample.pool_normal must be non-zero")
-        cos_dev = float(np.clip(n_world[2] / n_norm, -1.0, 1.0))
-        return math.degrees(math.acos(cos_dev))
+        return math.degrees(
+            math.atan2(math.hypot(float(n_world[0]), float(n_world[1])), float(n_world[2]))
+        )

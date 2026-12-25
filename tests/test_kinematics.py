@@ -386,3 +386,49 @@ def test_review_focus_2_wrist_singularity_and_umbilical_unwrap() -> None:
         assert rob2.unwrap_joint_solution(q_bad, q_ok_2) is None, (
             f"ROB_2 must reject umbilical unwrap from +162 deg to {forbidden_deg} deg"
         )
+
+
+def test_gravity_deviation_deg_atan2_precision() -> None:
+    cfg = load_cell_config()
+    chain = DualArmClosedChain(cfg)
+    flange_tool = _identity_tool("tFlange1")
+    grasp_tf = np.eye(4, dtype=np.float64)
+    grasp_tf[2, 3] = 220.0
+
+    # At q1 = 0 with base1 rz = 90 deg, flange1 axes permute world axes cleanly:
+    # check exact sub-microradian and 1-ULP vertical perturbations without acos cliff.
+    q0 = np.zeros(6, dtype=np.float64)
+    r_fl1 = chain.rob1.fk_flange(q0)[:3, :3]
+    for nx, ny, nz, exp_deg in [
+        (0.0, 0.0, float(np.nextafter(1.0, 0.0)), 0.0),
+        (1.0e-15, -1.0e-15, float(np.nextafter(1.0, 0.0)), math.degrees(math.hypot(1.0e-15, 1.0e-15))),
+        (1.0e-8, 0.0, 1.0, math.degrees(math.atan2(1.0e-8, 1.0))),
+        (0.0, 0.0, -1.0, 180.0),
+    ]:
+        n_part = r_fl1.T @ np.array([nx, ny, nz], dtype=np.float64)
+        sample_p = SeamSample(
+            s_mm=0.0,
+            s_norm=0.0,
+            pos_mm=np.zeros(3, dtype=np.float64),
+            tangent=r_fl1.T @ np.array([1.0, 0.0, 0.0], dtype=np.float64),
+            binormal=r_fl1.T @ np.array([0.0, 1.0, 0.0], dtype=np.float64),
+            pool_normal=n_part,
+            dihedral_rad=math.pi / 2.0,
+            curvature_inv_mm=0.0,
+        )
+        dev_deg = chain.gravity_deviation_deg(q0, sample_p, grasp_tf)
+        assert abs(dev_deg - exp_deg) < 1e-12, f"Expected {exp_deg:.15e}, got {dev_deg:.15e}"
+
+    # Verify rotated/composed seam normals at gamma_x = gamma_y = 0 stay well below 1e-10 deg.
+    sample = _make_sample(
+        pos_mm=np.array([35.0, -28.0, 265.0]),
+        tangent=np.array([0.4, 0.85, -0.32]),
+        pool_normal=np.array([-0.5, 0.35, 0.79]),
+    )
+    for phi_yaw in [0.0, 0.17, 0.45, 0.73, 0.90]:
+        r_vec = np.array([0.0, -40.0, 850.0, phi_yaw, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
+        _, t_flange1, _ = chain.redundancy_to_world_targets(sample, grasp_tf, r_vec)
+        sols1 = [s for s in chain.rob1.solve_ik_8branch(t_flange1, flange_tool) if s.in_limits]
+        assert sols1
+        assert chain.gravity_deviation_deg(sols1[0].q_rad, sample, grasp_tf) < 1e-10
+
