@@ -12,8 +12,8 @@ import numpy as np
 import trimesh
 
 from dualweld_opt.geometry.seam_extract import (
+    extract_seam_component_from_single_mesh,
     extract_seam_components_from_dual_mesh,
-    extract_seam_from_single_mesh,
     infer_closed_loop,
     prepare_mesh,
 )
@@ -502,7 +502,7 @@ def load_external_weldment(
             raise FileNotFoundError(f"Guide JSON file not found: {guide_path}")
         for idx, entry in enumerate(_parse_guide_entries(guide_path)):
             guide_pts = np.asarray(entry["guide_polyline"], dtype=np.float64)
-            pts, nrms, dihs = extract_seam_from_single_mesh(combined, guide_polyline=guide_pts)
+            pts, nrms, dihs, _ = extract_seam_component_from_single_mesh(combined, guide_polyline=guide_pts)
             closed_flag = entry.get("closed")
             closed = infer_closed_loop(pts) if closed_flag is None else bool(closed_flag)
             seams.append(
@@ -540,7 +540,6 @@ def load_external_weldment(
             curve.seam_id = f"seam_{idx}"
         return combined, curves
 
-    pts, nrms, dihs = extract_seam_from_single_mesh(meshes[0])
-    closed = infer_closed_loop(pts)
-    seams.append(build_seam_curve(pts, nrms, dihs, closed=closed, num_samples=120, seam_id="seam_0"))
+    pts, nrms, dihs, is_closed = extract_seam_component_from_single_mesh(meshes[0])
+    seams.append(build_seam_curve(pts, nrms, dihs, closed=is_closed, num_samples=120, seam_id="seam_0"))
     return combined, seams

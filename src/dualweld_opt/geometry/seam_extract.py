@@ -344,6 +344,7 @@ def _chain_segments_into_components(
     n_b: np.ndarray,
     *,
     closed_hint: bool | None = None,
+    symmetric_edges: bool = False,
 ) -> list[tuple[np.ndarray, np.ndarray, np.ndarray, bool]]:
     """Weld raw segment endpoints into a topological graph and trace ordered components.
 
@@ -546,17 +547,29 @@ def _chain_segments_into_components(
                 if gap <= 2.0:
                     closed_eff = True
 
-            # Accumulate per-vertex (n_a, n_b) from incident trail edges.
+            # Accumulate per-vertex (n_a, n_b) and symmetric per-edge dihedrals from incident edges.
             na_vert = np.zeros((m, 3), dtype=np.float64)
             nb_vert = np.zeros((m, 3), dtype=np.float64)
+            dih_vert = np.zeros(m, dtype=np.float64)
+            w_vert = np.zeros(m, dtype=np.float64)
             n_edges = m if closed_eff else m - 1
             for i in range(n_edges):
                 j = (i + 1) % m
                 u, v = trail[i], trail[j]
                 if ((u, v) if u < v else (v, u)) in edge_map:
                     ua, ub = _edge_normals(u, v)
-                    seg_len = float(np.linalg.norm(pts_comp[j] - pts_comp[i]))
+                    edge_vec = pts_comp[j] - pts_comp[i]
+                    seg_len = float(np.linalg.norm(edge_vec))
                     w = max(seg_len, _SEG_LEN_EPS)
+                    edge_dih = float(np.arccos(np.clip(-float(np.dot(ua, ub)), -1.0, 1.0)))
+                    dih_vert[i] += edge_dih * w
+                    dih_vert[j] += edge_dih * w
+                    w_vert[i] += w
+                    w_vert[j] += w
+                    if symmetric_edges and seg_len > _SEG_LEN_EPS:
+                        edge_dir = edge_vec / seg_len
+                        if float(np.dot(np.cross(edge_dir, ua), ub)) < 0.0:
+                            ua, ub = ub, ua
                     na_vert[i] += ua * w
                     nb_vert[i] += ub * w
                     na_vert[j] += ua * w
@@ -574,9 +587,11 @@ def _chain_segments_into_components(
                     tangent = pts_comp[-1] - pts_comp[-2]
                 else:
                     tangent = pts_comp[i + 1] - pts_comp[i - 1]
-                pn, dih = _compute_pool_normal(tangent, na_vert[i], nb_vert[i], prev_normal=prev_n)
+                pn, dih_fallback = _compute_pool_normal(
+                    tangent, na_vert[i], nb_vert[i], prev_normal=prev_n
+                )
                 pool_normals[i] = pn
-                dihedrals[i] = dih
+                dihedrals[i] = (dih_vert[i] / w_vert[i]) if w_vert[i] > 0.0 else dih_fallback
                 prev_n = pn
 
             length = _polyline_length(pts_comp, closed=closed_eff)
@@ -837,19 +852,20 @@ def _extract_from_guide_polyline(
     return pts, pool_normals, dihedrals
 
 
-def extract_seam_from_single_mesh(
+def extract_seam_component_from_single_mesh(
     mesh: trimesh.Trimesh,
     *,
     guide_polyline: np.ndarray | None = None,
     sharp_angle_deg: float = 35.0,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Extract a single ordered seam from a mesh using a guide polyline or sharp dihedral edges."""
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool]:
+    """Extract a single-mesh seam including its exact topological ``is_closed`` flag."""
     cleaned = prepare_mesh(mesh)
     if len(cleaned.faces) == 0:
         raise ValueError("Input mesh contains no valid faces")
 
     if guide_polyline is not None:
-        return _extract_from_guide_polyline(cleaned, guide_polyline)
+        pts, nrms, dihs = _extract_from_guide_polyline(cleaned, guide_polyline)
+        return pts, nrms, dihs, infer_closed_loop(pts)
 
     angles = np.asarray(cleaned.face_adjacency_angles, dtype=np.float64)
     edges = np.asarray(cleaned.face_adjacency_edges, dtype=np.int64)
@@ -868,10 +884,22 @@ def extract_seam_from_single_mesh(
     n_a = face_norms[sel_faces[:, 0]]
     n_b = face_norms[sel_faces[:, 1]]
 
-    components = _chain_segments_into_components(p0, p1, n_a, n_b)
+    components = _chain_segments_into_components(p0, p1, n_a, n_b, symmetric_edges=True)
     if not components:
         raise ValueError("Sharp edges could not be assembled into a valid seam curve")
-    pts, nrms, dihs, _ = components[0]
+    return components[0]
+
+
+def extract_seam_from_single_mesh(
+    mesh: trimesh.Trimesh,
+    *,
+    guide_polyline: np.ndarray | None = None,
+    sharp_angle_deg: float = 35.0,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Extract a single ordered seam from a mesh using a guide polyline or sharp dihedral edges."""
+    pts, nrms, dihs, _ = extract_seam_component_from_single_mesh(
+        mesh, guide_polyline=guide_polyline, sharp_angle_deg=sharp_angle_deg
+    )
     return pts, nrms, dihs
 
 

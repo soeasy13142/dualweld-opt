@@ -366,3 +366,79 @@ def test_single_mesh_extraction_and_guide_json_reload(tmp_path: Path) -> None:
     assert seams[0].closed is False
     assert np.allclose(seams[0].points_mm[:, 2], 30.0, atol=0.5)
     assert np.allclose(seams[0].pool_normals[:, 2], 1.0, atol=1e-3)
+
+
+def test_single_mesh_open_chain_preserves_open_topology(tmp_path: Path) -> None:
+    # Open 4-point (3-segment) 90 deg crease with uniform 100 mm spacing:
+    # total length = 300 mm, endpoint gap = 300 mm <= 3.5 * 100 mm (350 mm),
+    # which heuristic infer_closed_loop() falsely classifies as closed.
+    xs = [0.0, 100.0, 200.0, 300.0]
+    verts = []
+    for x in xs:
+        verts.append([x, 0.0, 0.0])   # seam vertex (idx 3*i)
+        verts.append([x, 40.0, 0.0])  # +Y wing (idx 3*i + 1)
+        verts.append([x, 0.0, 40.0])  # +Z wing (idx 3*i + 2)
+    faces = []
+    for i in range(len(xs) - 1):
+        s0, y0, z0 = 3 * i, 3 * i + 1, 3 * i + 2
+        s1, y1, z1 = 3 * (i + 1), 3 * (i + 1) + 1, 3 * (i + 1) + 2
+        # Alternate face order across segments to also exercise STL reload ordering invariance.
+        if i % 2 == 0:
+            faces.extend([[s0, s1, y1], [s0, y1, y0], [s0, z1, s1], [s0, z0, z1]])
+        else:
+            faces.extend([[s0, z1, s1], [s0, z0, z1], [s0, s1, y1], [s0, y1, y0]])
+
+    open_angle = trimesh.Trimesh(vertices=np.asarray(verts), faces=np.asarray(faces), process=False)
+    res_3tuple = extract_seam_from_single_mesh(open_angle, sharp_angle_deg=35.0)
+    assert len(res_3tuple) == 3
+    assert np.allclose(res_3tuple[2], math.pi / 2.0, atol=1e-3)
+
+    stl_path = tmp_path / "open_angle_300mm.stl"
+    open_angle.export(stl_path)
+    _, seams = load_external_weldment([stl_path])
+    assert len(seams) == 1
+    assert seams[0].closed is False
+    assert np.isclose(seams[0].total_length_mm, 300.0, atol=2.0)
+    assert np.allclose(seams[0].dihedrals_rad, math.pi / 2.0, atol=1e-3)
+
+
+def test_single_mesh_swapped_face_order_and_90deg_corner_dihedrals() -> None:
+    from dualweld_opt.geometry.seam_extract import _chain_segments_into_components
+
+    # Case A: 90 deg box corner joining (top, front) and (right, top).
+    # Mixing naive na_vert/nb_vert gives 120 deg; symmetric edge dihedrals must yield 90 deg.
+    p0 = np.array([[0.0, 0.0, 0.0], [100.0, 0.0, 0.0]])
+    p1 = np.array([[100.0, 0.0, 0.0], [100.0, 100.0, 0.0]])
+    n_a = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0]])   # top, right
+    n_b = np.array([[0.0, -1.0, 0.0], [0.0, 0.0, 1.0]])  # front, top
+
+    comps_corner = _chain_segments_into_components(p0, p1, n_a, n_b, symmetric_edges=True)
+    assert len(comps_corner) == 1
+    _, nrms_c, dihs_c, is_closed_c = comps_corner[0]
+    assert is_closed_c is False
+    assert np.allclose(dihs_c, math.pi / 2.0, atol=1e-6)
+    assert np.all(np.isfinite(nrms_c))
+    assert np.allclose(np.linalg.norm(nrms_c, axis=1), 1.0, atol=1e-6)
+    # Corner normal (middle vertex) must point cleanly outward toward (+X, -Y, +Z).
+    assert nrms_c[1, 0] > 0.3 and nrms_c[1, 1] < -0.3 and nrms_c[1, 2] > 0.5
+
+    # Case B: curved 90 deg crease with alternating swapped (f0, f1) ordering on odd edges.
+    n_seg = 8
+    theta = np.linspace(0.0, math.pi / 2.0, n_seg + 1)
+    r = 100.0
+    arc_pts = np.column_stack([r * np.cos(theta), r * np.sin(theta), np.zeros(n_seg + 1)])
+    mid_theta = 0.5 * (theta[:-1] + theta[1:])
+    n_rad = np.column_stack([np.cos(mid_theta), np.sin(mid_theta), np.zeros(n_seg)])
+    n_top = np.tile(np.array([0.0, 0.0, 1.0]), (n_seg, 1))
+
+    na_arc = np.where((np.arange(n_seg) % 2 == 0)[:, None], n_rad, n_top)
+    nb_arc = np.where((np.arange(n_seg) % 2 == 0)[:, None], n_top, n_rad)
+
+    comps_arc = _chain_segments_into_components(arc_pts[:-1], arc_pts[1:], na_arc, nb_arc, symmetric_edges=True)
+    assert len(comps_arc) == 1
+    pts_a, nrms_a, dihs_a, is_closed_a = comps_arc[0]
+    assert is_closed_a is False
+    assert np.allclose(dihs_a, math.pi / 2.0, atol=1e-6)
+    assert np.all(nrms_a[:, 2] > 0.65)
+    radial = pts_a[:, :2] / np.linalg.norm(pts_a[:, :2], axis=1, keepdims=True)
+    assert np.all(np.sum(nrms_a[:, :2] * radial, axis=1) > 0.65)
