@@ -1,0 +1,33 @@
+# Virtual environments and uv cache
+.venv/
+venv/
+.uv-cache/
+
+# Python bytecode and build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+dist/
+build/
+*.egg-info/
+
+# Test and tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Local orchestration metadata
+.superpowers/
+
+# RobotStudio temporary/user files and virtual controller runtime dirs
+*.rsuser
+*.rspag
+Virtual Controllers/
+TEMP/
+*.bak
+
+# OS metadata
+.DS_Store
+Thumbs.db

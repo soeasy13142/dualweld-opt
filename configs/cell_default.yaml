@@ -1,0 +1,93 @@
+# Default dual-arm cell configuration aligned with ABB OmniCore RobotWare 8.3.1
+# ROB_1: IRB 2600-20/1.65 (heavy workpiece carrier)
+# ROB_2: IRB 1600-10/1.45 (agile fiber laser welding arm)
+
+rob1:
+  name: IRB_2600_20_165
+  dh_mm:
+    d1: 445.0
+    a1: 150.0
+    a2: 700.0
+    a3: 115.0
+    d4: 795.0
+    d6: 85.0
+  joint_lower_deg: [-180.0, -95.0, -180.0, -400.0, -120.0, -400.0]
+  joint_upper_deg: [180.0, 155.0, 75.0, 400.0, 120.0, 400.0]
+  vel_limit_deg_s: [175.0, 175.0, 175.0, 360.0, 360.0, 500.0]
+  acc_limit_deg_s2: [180.0, 160.0, 180.0, 320.0, 320.0, 400.0]
+  link_radii_mm: [165.0, 130.0, 115.0, 85.0, 70.0, 60.0]
+  joint_sign_override: [1, 1, 1, 1, 1, 1]
+  joint_offset_deg: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+rob2:
+  name: IRB_1600_10_145
+  dh_mm:
+    d1: 486.5
+    a1: 150.0
+    a2: 700.0
+    a3: 0.0
+    d4: 600.0
+    d6: 65.0
+  # J6 is tightened to +/-165 deg as a fiber/gas umbilical anti-windup soft limit.
+  joint_lower_deg: [-180.0, -90.0, -245.0, -200.0, -115.0, -165.0]
+  joint_upper_deg: [180.0, 150.0, 65.0, 200.0, 115.0, 165.0]
+  vel_limit_deg_s: [180.0, 180.0, 185.0, 385.0, 400.0, 460.0]
+  acc_limit_deg_s2: [260.0, 240.0, 260.0, 450.0, 450.0, 520.0]
+  link_radii_mm: [140.0, 110.0, 95.0, 75.0, 60.0, 50.0]
+  joint_sign_override: [1, 1, 1, 1, 1, 1]
+  joint_offset_deg: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+base1:
+  pos_mm: [0.0, -850.0, 0.0]
+  rz_deg: 90.0
+
+base2:
+  pos_mm: [0.0, 850.0, 0.0]
+  rz_deg: -90.0
+
+gripper:
+  name: tGripper
+  tcp_pos_mm: [0.0, 0.0, 140.0]
+  tcp_quat_wxyz: [1.0, 0.0, 0.0, 0.0]
+  # Payload budget covers rotary pneumatic gripper plus weldment assembly.
+  mass_kg: 12.0
+  cog_mm: [0.0, 0.0, 95.0]
+  standoff_mm: 0.0
+  collision_capsules:
+    - name: gripper_rotary_base
+      p0_mm: [0.0, 0.0, 0.0]
+      p1_mm: [0.0, 0.0, 85.0]
+      radius_mm: 65.0
+    - name: gripper_jaw_housing
+      p0_mm: [0.0, 0.0, 85.0]
+      p1_mm: [0.0, 0.0, 130.0]
+      radius_mm: 52.0
+
+laser_head:
+  name: tLaserHead
+  # 45 deg Ry-tilted collimated fiber laser head; optical nozzle stops 140 mm short of TCP.
+  tcp_pos_mm: [120.0, 0.0, 260.0]
+  tcp_quat_wxyz: [0.9238795325, 0.0, 0.3826834324, 0.0]
+  mass_kg: 4.5
+  cog_mm: [15.0, 0.0, 85.0]
+  standoff_mm: 140.0
+  collision_capsules:
+    - name: laser_body
+      p0_mm: [0.0, 0.0, 0.0]
+      p1_mm: [0.0, 0.0, 120.0]
+      radius_mm: 48.0
+    - name: laser_nozzle_cone
+      p0_mm: [0.0, 0.0, 120.0]
+      p1_mm: [21.0, 0.0, 161.0]
+      radius_mm: 26.0
+
+process:
+  weld_speed_mm_s: 120.0
+  max_gravity_dev_deg: 10.0
+  min_q5_deg: 5.0
+  tip_exclusion_radius_mm: 12.0
+  zone_radius_mm: 0.4
+  max_work_angle_deg: 20.0
+  max_travel_angle_deg: 15.0
+
+acc_set_pct: [60, 60]

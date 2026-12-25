@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dualweld-opt"
+version = "0.1.0"
+description = "Dual-arm 12-DOF closed-chain kinematic redundancy planning and coupled TOPP-RA optimization for high-speed laser welding (ABB MultiMove Coordinated)"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "numpy",
+    "scipy",
+    "trimesh",
+    "pydantic>=2.7",
+    "pyyaml",
+    "plotly",
+    "matplotlib",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+]
+
+[project.scripts]
+dualweld-opt = "dualweld_opt.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dualweld_opt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
