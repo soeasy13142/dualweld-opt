@@ -15,11 +15,13 @@ from dualweld_opt.kinematics.closed_chain import DualArmClosedChain
 from dualweld_opt.kinematics.robot6dof import inv_tf
 from dualweld_opt.models import CellConfig, RobotSpec
 from dualweld_opt.rapid.emitter import (
+    DEFAULT_CELL_BOUNDS_WORLD_MM,
     RapidBundle,
     _fmt_jointtarget,
     _fmt_num,
     _fmt_tool_decl,
     base_transform,
+    compute_wz_bounds_in_base,
     rot_to_quat_wxyz,
     verify_rapid_bundle,
 )
@@ -101,6 +103,9 @@ def _emit_calibration_task_module(
         '    PERS tasks task_list{2} := [["T_ROB1"], ["T_ROB2"]];',
         "    VAR syncident sync_cal_start;",
         "    VAR syncident sync_cal_end;",
+        "    VAR syncident sync_dyn_r1_beg;",
+        "    VAR syncident sync_dyn_r1_end;",
+        "    VAR syncident sync_dyn_r2_end;",
         "    VAR clock clkProbe;",
         "    VAR num nProbeSec := 0;",
         "    VAR robtarget rtCal;",
@@ -137,6 +142,10 @@ def _emit_calibration_task_module(
     lines.extend(["    ENDPROC", "", "    PROC RunDynAccProbe()"])
     lines.append(f"        AccSet {acc_pct}, {ramp_pct};")
     lines.append(f"        MoveAbsJ jDynBase, v500, fine, {tool.name}\\WObj:=wobj0;")
+    lines.append("        WaitSyncTask sync_dyn_r1_beg, task_list;")
+    if not is_rob1:
+        # Hold ROB_2 safely parked at its outward pose while ROB_1 runs step probes.
+        lines.append("        WaitSyncTask sync_dyn_r1_end, task_list;")
     for j_idx in range(6):
         j_label = f"J{j_idx + 1}"
         lines.extend(
@@ -150,6 +159,10 @@ def _emit_calibration_task_module(
                 f"        MoveAbsJ jDynBase, v500, fine, {tool.name}\\WObj:=wobj0;",
             ]
         )
+    if is_rob1:
+        # Hold ROB_1 safely parked at its outward pose while ROB_2 runs step probes.
+        lines.append("        WaitSyncTask sync_dyn_r1_end, task_list;")
+    lines.append("        WaitSyncTask sync_dyn_r2_end, task_list;")
     lines.extend(
         [
             "    ENDPROC",
@@ -207,9 +220,11 @@ def generate_fk_calibration_rapid(
             }
         )
 
+    # Outward-facing parked poses (J1 = +90 deg swings ROB_1 to -X and ROB_2 to +X)
+    # combined with WaitSyncTask serialization prevent inter-arm collision during probes.
     step_deg = 15.0
-    dyn_q1 = np.array([0.0, 0.0, -15.0, 0.0, 45.0, 0.0], dtype=np.float64)
-    dyn_q2 = np.array([0.0, 0.0, -15.0, 0.0, 45.0, 0.0], dtype=np.float64)
+    dyn_q1 = np.array([90.0, -30.0, -15.0, 0.0, 45.0, 0.0], dtype=np.float64)
+    dyn_q2 = np.array([90.0, -30.0, -15.0, 0.0, 45.0, 0.0], dtype=np.float64)
 
     bundle = RapidBundle(
         rob1_module=_emit_calibration_task_module(
@@ -250,6 +265,7 @@ def generate_fk_calibration_rapid(
             "acc_set_pct": list(cfg.acc_set_pct),
             "step_deg": step_deg,
             "speed_tag": "v1000",
+            "serialized": True,
             "rob1_base_q_deg": [float(v) for v in dyn_q1],
             "rob2_base_q_deg": [float(v) for v in dyn_q2],
         },
@@ -282,6 +298,10 @@ def export_station_manifest(
             "T_ROB2": r2_path.relative_to(target_dir).as_posix(),
         }
 
+    wz1_lo, wz1_hi = compute_wz_bounds_in_base(cfg.base1)
+    wz2_lo, wz2_hi = compute_wz_bounds_in_base(cfg.base2)
+    bx, by, bz = DEFAULT_CELL_BOUNDS_WORLD_MM
+
     manifest: dict[str, Any] = {
         "schema_version": "1.0",
         "case_id": weldment.case_id,
@@ -312,6 +332,29 @@ def export_station_manifest(
         },
         "process": cfg.process.model_dump(),
         "acc_set_pct": list(cfg.acc_set_pct),
+        "world_zones": {
+            "mode": "temporary_runtime",
+            "shape": "box_outside_lim_sup",
+            "world_bounds_mm": {
+                "x": [float(bx[0]), float(bx[1])],
+                "y": [float(by[0]), float(by[1])],
+                "z": [float(bz[0]), float(bz[1])],
+            },
+            "T_ROB1_base_bounds_mm": {
+                "low": list(wz1_lo),
+                "high": list(wz1_hi),
+            },
+            "T_ROB2_base_bounds_mm": {
+                "low": list(wz2_lo),
+                "high": list(wz2_hi),
+            },
+            "power_on_note": (
+                "Runtime modules activate wztemporary via WZLimSup \\Temp in main() with "
+                "bWZActive/WZFree guards for repeat VC runs. For permanent production "
+                "interlocks, bind a wzstationary / WZLimSup \\Stat routine to the "
+                "OmniCore POWER_ON event."
+            ),
+        },
         "wobj_part_rob1": {
             "ufprog": False,
             "ufmec": "ROB_1",

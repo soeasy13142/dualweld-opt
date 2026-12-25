@@ -36,12 +36,17 @@ _WELD_SUBDIV_MAX_DEPTH = 6
 _WELD_DOWNSAMPLE_CHORD_MM = 0.025
 _WELD_DOWNSAMPLE_JOINT_DEG = 0.5
 
+_DECIMATION_WELD_CHORD_MM = 0.05
+_DECIMATION_WELD_JOINT_DEG = 1.0
+_DECIMATION_NONWELD_CHORD_MM = 5.0
+_DECIMATION_NONWELD_JOINT_DEG = 4.0
+
 _MAX_RAPID_LINE_LEN = 160
 _MAX_RAPID_IDENT_LEN = 32
 _MAX_TP_TAG_LEN = 36
 _INITIAL_SYNC_ID = 10
 
-_DEFAULT_CELL_BOUNDS_WORLD_MM = (
+DEFAULT_CELL_BOUNDS_WORLD_MM = (
     (-1600.0, 1600.0),
     (-1800.0, 1800.0),
     (0.0, 2200.0),
@@ -51,6 +56,18 @@ _ID_RE = re.compile(r"\\ID:=\s*(-?\d+)")
 _T_RE = re.compile(r"\\T:=\s*(-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)")
 _SYNC_ON_RE = re.compile(r"\bSyncMoveOn\b")
 _SYNC_OFF_RE = re.compile(r"\bSyncMoveOff\b")
+_SYNC_DECL_RE = re.compile(r"^\s*VAR\s+syncident\s+([A-Za-z_][A-Za-z0-9_]*)\s*;", re.IGNORECASE)
+_SYNC_CALL_RE = re.compile(
+    r"^\s*(WaitSyncTask|SyncMoveOn|SyncMoveOff)\s+([A-Za-z_][A-Za-z0-9_]*)\s*[,;]",
+    re.IGNORECASE,
+)
+_PROC_NAME_RE = re.compile(r"^\s*PROC\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", re.IGNORECASE)
+_ERROR_LINE_RE = re.compile(r"^\s*ERROR\s*$", re.IGNORECASE)
+_ENDPROC_LINE_RE = re.compile(r"^\s*ENDPROC\s*$", re.IGNORECASE)
+_STORE_PATH_RE = re.compile(r"\bStorePath\b", re.IGNORECASE)
+_RESTO_PATH_RE = re.compile(r"\bRestoPath\b", re.IGNORECASE)
+_MOVE_CMD_RE = re.compile(r"\bMove(?:L|J|C|AbsJ)\b", re.IGNORECASE)
+_TRYNEXT_RE = re.compile(r"\bTRYNEXT\b", re.IGNORECASE)
 _BLOCK_OPEN_RE = {
     "MODULE": re.compile(r"^\s*MODULE\b", re.IGNORECASE),
     "RECORD": re.compile(r"^\s*RECORD\b", re.IGNORECASE),
@@ -103,6 +120,8 @@ class _CompiledSegment:
     duplicates_filtered: int
     lookahead_merged: int
     subdivisions_added: int
+    max_decimation_chord_mm: float
+    max_decimation_joint_deg: float
     planned_time_s: float
     emitted_time_s: float
 
@@ -246,8 +265,9 @@ def _fmt_speeddata(name: str, v_tcp_mm_s: float, v_ori_deg_s: float = 180.0) -> 
     return f"CONST speeddata {name} := [{_fmt_num(v_clamped, 1)},{_fmt_num(v_ori_deg_s, 1)},5000,1000];"
 
 
-def _compute_wz_bounds_in_base(base: BasePose) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
-    bx, by, bz = _DEFAULT_CELL_BOUNDS_WORLD_MM
+def compute_wz_bounds_in_base(base: BasePose) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """Compute the axis-aligned cell safety box expressed in a robot's base frame (mm)."""
+    bx, by, bz = DEFAULT_CELL_BOUNDS_WORLD_MM
     corners_world = np.array(
         [[x, y, z] for x in bx for y in by for z in bz],
         dtype=np.float64,
@@ -510,21 +530,79 @@ def _build_segment(
         thinned.append(kept[-1])
         kept = thinned
 
-    # Step 4: Enforce OmniCore lookahead minimum segment duration dt_i >= 0.02 s while conserving time.
+    # Step 4: Enforce OmniCore lookahead minimum segment duration dt_i >= 0.02 s
+    # with geometric/joint deviation guards so curved paths are never blindly discarded.
+    is_weld = seg.segment_type == "weld"
+    max_chord_bound = _DECIMATION_WELD_CHORD_MM if is_weld else _DECIMATION_NONWELD_CHORD_MM
+    max_joint_bound = _DECIMATION_WELD_JOINT_DEG if is_weld else _DECIMATION_NONWELD_JOINT_DEG
+    orig_kept = list(kept)
+    kept_orig_pos = list(range(len(orig_kept)))
+
+    def _eval_drop(rem_pos: int) -> tuple[bool, float, float]:
+        i_prev = kept[rem_pos - 1]
+        i_next = kept[rem_pos + 1]
+        o_lo = kept_orig_pos[rem_pos - 1]
+        o_hi = kept_orig_pos[rem_pos + 1]
+        dt_span = float(t_arr[i_next] - t_arr[i_prev])
+        worst_chord = 0.0
+        worst_joint = 0.0
+        for o_idx in range(o_lo + 1, o_hi):
+            m = orig_kept[o_idx]
+            d_rel = _point_to_segment_dist(p_rel_all[m], p_rel_all[i_prev], p_rel_all[i_next])
+            if is_weld:
+                chord_mm = d_rel
+            else:
+                d_p1 = _point_to_segment_dist(p1_w_all[m], p1_w_all[i_prev], p1_w_all[i_next])
+                d_p2 = _point_to_segment_dist(p2_w_all[m], p2_w_all[i_prev], p2_w_all[i_next])
+                chord_mm = max(d_rel, d_p1, d_p2)
+            alpha = (float(t_arr[m] - t_arr[i_prev]) / dt_span) if dt_span > 1e-12 else 0.5
+            q_lin = q_arr[i_prev] + alpha * (q_arr[i_next] - q_arr[i_prev])
+            joint_deg = float(np.max(np.abs(np.rad2deg(q_arr[m] - q_lin))))
+            if chord_mm > worst_chord:
+                worst_chord = chord_mm
+            if joint_deg > worst_joint:
+                worst_joint = joint_deg
+            if worst_chord > max_chord_bound or worst_joint > max_joint_bound:
+                return False, worst_chord, worst_joint
+        return True, worst_chord, worst_joint
+
     dt_merged_count = 0
+    max_decim_chord_mm = 0.0
+    max_decim_joint_deg = 0.0
+    blocked_edges: set[tuple[int, int]] = set()
     dts = [float(t_arr[kept[k + 1]] - t_arr[kept[k]]) for k in range(len(kept) - 1)]
-    while len(kept) > 2 and min(dts) < _MIN_SEG_DT_S:
-        bad_k = next(k for k, dt in enumerate(dts) if dt < _MIN_SEG_DT_S)
-        if bad_k < len(dts) - 1:
-            kept.pop(bad_k + 1)
-        else:
-            kept.pop(bad_k)
+    while len(kept) > 2:
+        bad_k = next(
+            (
+                k
+                for k, dt in enumerate(dts)
+                if dt < _MIN_SEG_DT_S and (kept[k], kept[k + 1]) not in blocked_edges
+            ),
+            None,
+        )
+        if bad_k is None:
+            break
+        candidates: list[tuple[float, int, float, float]] = []
+        for rem_pos in (bad_k + 1, bad_k):
+            if 0 < rem_pos < len(kept) - 1:
+                ok, c_mm, j_deg = _eval_drop(rem_pos)
+                if ok:
+                    score = (c_mm / max_chord_bound) + (j_deg / max_joint_bound)
+                    candidates.append((score, rem_pos, c_mm, j_deg))
+        if not candidates:
+            blocked_edges.add((kept[bad_k], kept[bad_k + 1]))
+            continue
+        candidates.sort(key=lambda item: (item[0], -item[1]))
+        _, chosen_pos, c_mm, j_deg = candidates[0]
+        kept.pop(chosen_pos)
+        kept_orig_pos.pop(chosen_pos)
         dt_merged_count += 1
+        max_decim_chord_mm = max(max_decim_chord_mm, c_mm)
+        max_decim_joint_deg = max(max_decim_joint_deg, j_deg)
         dts = [float(t_arr[kept[k + 1]] - t_arr[kept[k]]) for k in range(len(kept) - 1)]
 
     planned_time_s = float(t_topp[-1] - t_topp[0])
-    if len(kept) == 2 and dts[0] < _MIN_SEG_DT_S:
-        dts = [_MIN_SEG_DT_S]
+    # Clamp any remaining sub-0.02s step preserved by the geometric guard instead of dropping geometry.
     dts_rounded = [max(round(dt, 4), _MIN_SEG_DT_S) for dt in dts]
     emitted_time_s = float(sum(dts_rounded))
 
@@ -597,6 +675,8 @@ def _build_segment(
         duplicates_filtered=dup_count,
         lookahead_merged=dt_merged_count,
         subdivisions_added=subdiv_count,
+        max_decimation_chord_mm=max_decim_chord_mm,
+        max_decimation_joint_deg=max_decim_joint_deg,
         planned_time_s=planned_time_s,
         emitted_time_s=emitted_time_s,
     )
@@ -613,6 +693,35 @@ def _strip_rapid_comment(line: str) -> str:
     return line
 
 
+def _strip_rapid_strings(code: str) -> str:
+    out: list[str] = []
+    in_str = False
+    for ch in code:
+        if ch == '"':
+            in_str = not in_str
+            out.append(" ")
+        elif not in_str:
+            out.append(ch)
+    return "".join(out)
+
+
+def _extract_sync_info(mod_text: str) -> tuple[list[str], list[tuple[str, str]]]:
+    declared: list[str] = []
+    calls: list[tuple[str, str]] = []
+    for raw_line in mod_text.splitlines():
+        code = _strip_rapid_comment(raw_line).strip()
+        if not code:
+            continue
+        m_decl = _SYNC_DECL_RE.match(code)
+        if m_decl is not None:
+            declared.append(m_decl.group(1))
+            continue
+        m_call = _SYNC_CALL_RE.match(code)
+        if m_call is not None:
+            calls.append((m_call.group(1).lower(), m_call.group(2)))
+    return declared, calls
+
+
 def _check_module_syntax(label: str, mod_text: str) -> None:
     if not mod_text.isascii():
         raise ValueError(f"{label} contains non-ASCII characters")
@@ -621,6 +730,12 @@ def _check_module_syntax(label: str, mod_text: str) -> None:
     counts_close = {k: 0 for k in _BLOCK_CLOSE_RE}
     open_brackets = {"(": ")", "[": "]", "{": "}"}
     close_brackets = {v: k for k, v in open_brackets.items()}
+    is_multimove = bool(
+        re.search(r"\b(?:WaitSyncTask|SyncMoveOn|SyncMoveOff|task_list)\b", mod_text, re.IGNORECASE)
+    )
+    current_proc: str | None = None
+    in_error_block = False
+    has_store_path = False
 
     for line_no, raw_line in enumerate(mod_text.splitlines(), start=1):
         if len(raw_line) > _MAX_RAPID_LINE_LEN:
@@ -658,6 +773,38 @@ def _check_module_syntax(label: str, mod_text: str) -> None:
         if not _NO_SEMI_RE.match(code) and not code.endswith(";"):
             raise ValueError(f"{label}:{line_no} missing trailing semicolon: {raw_line}")
 
+        code_no_str = _strip_rapid_strings(code)
+        m_proc = _PROC_NAME_RE.match(code_no_str)
+        if m_proc is not None:
+            current_proc = m_proc.group(1)
+            in_error_block = False
+            has_store_path = False
+        elif _ERROR_LINE_RE.match(code_no_str):
+            in_error_block = True
+            has_store_path = False
+        elif _ENDPROC_LINE_RE.match(code_no_str):
+            current_proc = None
+            in_error_block = False
+            has_store_path = False
+        elif in_error_block:
+            if _STORE_PATH_RE.search(code_no_str):
+                has_store_path = True
+            if _MOVE_CMD_RE.search(code_no_str) and not has_store_path:
+                raise ValueError(
+                    f"{label}:{line_no} Move instruction inside ERROR handler without StorePath: {raw_line}"
+                )
+            if _RESTO_PATH_RE.search(code_no_str):
+                has_store_path = False
+            if (
+                is_multimove
+                and current_proc is not None
+                and current_proc.lower() == "main"
+                and _TRYNEXT_RE.search(code_no_str)
+            ):
+                raise ValueError(
+                    f"{label}:{line_no} TRYNEXT is forbidden inside MultiMove main() ERROR handler: {raw_line}"
+                )
+
     if counts_open["MODULE"] != 1 or counts_close["MODULE"] != 1:
         raise ValueError(f"{label} must contain exactly one balanced MODULE/ENDMODULE")
     for key in ("RECORD", "PROC", "IF", "FOR"):
@@ -666,9 +813,31 @@ def _check_module_syntax(label: str, mod_text: str) -> None:
 
 
 def verify_rapid_bundle(bundle: RapidBundle) -> None:
-    """Validate structural RAPID syntax, sync pairing, monotonic ``\\ID`` order, and positive ``\\T``."""
+    """Validate structural RAPID syntax, unique syncidents, sync pairing, monotonic ``\\ID``, and positive ``\\T``."""
     _check_module_syntax("T_ROB1", bundle.rob1_module)
     _check_module_syntax("T_ROB2", bundle.rob2_module)
+
+    decl1, calls1 = _extract_sync_info(bundle.rob1_module)
+    decl2, calls2 = _extract_sync_info(bundle.rob2_module)
+    for label, decl, calls in (("T_ROB1", decl1, calls1), ("T_ROB2", decl2, calls2)):
+        if len(decl) != len(set(decl)):
+            raise ValueError(f"{label} contains duplicate VAR syncident declaration")
+        for ident in decl:
+            if len(ident) > _MAX_RAPID_IDENT_LEN:
+                raise ValueError(f"{label} syncident {ident!r} exceeds {_MAX_RAPID_IDENT_LEN} characters")
+        decl_set = set(decl)
+        used_idents: list[str] = []
+        for cmd, ident in calls:
+            if ident not in decl_set:
+                raise ValueError(f"{label} uses undeclared syncident {ident!r} in {cmd}")
+            used_idents.append(ident)
+        if len(used_idents) != len(set(used_idents)):
+            raise ValueError(f"{label} reuses a syncident across distinct sync points")
+
+    if calls1 != calls2:
+        raise ValueError(
+            f"syncident call sequence mismatch between T_ROB1 ({len(calls1)} calls) and T_ROB2 ({len(calls2)} calls)"
+        )
 
     on1 = len(_SYNC_ON_RE.findall(bundle.rob1_module))
     off1 = len(_SYNC_OFF_RE.findall(bundle.rob1_module))
@@ -719,7 +888,7 @@ def _emit_task_module(
     tool = cfg.gripper if is_rob1 else cfg.laser_head
     wobj_name = "wobj0" if (is_rob1 or wobj_mode == "world_sync") else "wobj_part_rob1"
     base = cfg.base1 if is_rob1 else cfg.base2
-    wz_lo, wz_hi = _compute_wz_bounds_in_base(base)
+    wz_lo, wz_hi = compute_wz_bounds_in_base(base)
     acc_pct, ramp_pct = cfg.acc_set_pct
 
     lines: list[str] = [
@@ -754,15 +923,22 @@ def _emit_task_module(
         [
             "",
             '    PERS tasks task_list{2} := [["T_ROB1"], ["T_ROB2"]];',
-            "    VAR syncident sync_start;",
-            "    VAR syncident sync_end;",
-            "    VAR syncident sync_on;",
-            "    VAR syncident sync_off;",
+        ]
+    )
+    for c_idx, (_, _, segs) in enumerate(cases):
+        for seg in segs:
+            for prefix in ("sync_st", "sync_on", "sync_of", "sync_en"):
+                lines.append(f"    VAR syncident {prefix}_c{c_idx}_s{seg.seg_idx};")
+
+    lines.extend(
+        [
             "",
-            "    ! WorldZones workcell envelope interlock (bind SetupWorldZones to POWER_ON event).",
-            "    VAR wzstationary wz_shared;",
+            "    ! Temporary WorldZones envelope interlock (active by default in main()).",
+            "    ! Optional: bind a wzstationary / WZLimSup \\Stat version to POWER_ON for permanent interlock.",
+            "    VAR wztemporary wz_shared;",
             "    VAR shapedata vol_shared;",
-            "    PERS bool bEnablePowerOnWZ := FALSE;",
+            "    VAR bool bWZActive := FALSE;",
+            "    VAR bool bInSyncMove := FALSE;",
             f"    CONST pos pWzLow := [{_fmt_num(wz_lo[0], 1)},{_fmt_num(wz_lo[1], 1)},{_fmt_num(wz_lo[2], 1)}];",
             f"    CONST pos pWzHigh := [{_fmt_num(wz_hi[0], 1)},{_fmt_num(wz_hi[1], 1)},{_fmt_num(wz_hi[2], 1)}];",
             "",
@@ -822,8 +998,13 @@ def _emit_task_module(
         [
             "",
             "    PROC SetupWorldZones()",
+            "        IF bWZActive THEN",
+            "            WZFree wz_shared;",
+            "            bWZActive := FALSE;",
+            "        ENDIF",
             "        WZBoxDef \\Outside, vol_shared, pWzLow, pWzHigh;",
-            "        WZLimSup \\Stat, wz_shared, vol_shared;",
+            "        WZLimSup \\Temp, wz_shared, vol_shared;",
+            "        bWZActive := TRUE;",
             "    ENDPROC",
             "",
         ]
@@ -856,18 +1037,23 @@ def _emit_task_module(
         )
         for seg_pos, seg in enumerate(segs):
             v_name, z_name, j_name, pt_names = seg_data_names[(c_idx, seg.seg_idx)]
+            s_st = f"sync_st_c{c_idx}_s{seg.seg_idx}"
+            s_on = f"sync_on_c{c_idx}_s{seg.seg_idx}"
+            s_of = f"sync_of_c{c_idx}_s{seg.seg_idx}"
+            s_en = f"sync_en_c{c_idx}_s{seg.seg_idx}"
             lines.append(
                 f"        ! Segment {seg.seg_idx}: {seg.segment_type} ({seg.seam_id}) "
                 f"min={_fmt_num(seg.min_seg_mm, 2)}mm z={_fmt_num(seg.zone_radius_mm, 3)}mm"
             )
             lines.append(f"        MoveAbsJ {j_name}, {v_name}, fine, {tool.name}\\WObj:={wobj_name};")
-            lines.append("        WaitSyncTask sync_start, task_list;")
+            lines.append(f"        WaitSyncTask {s_st}, task_list;")
             if seg_pos == 0:
                 lines.append("        ClkReset clkCase;")
                 lines.append("        ClkStart clkCase;")
             lines.append("        ClkReset clkSeg;")
             lines.append("        ClkStart clkSeg;")
-            lines.append("        SyncMoveOn sync_on, task_list;")
+            lines.append(f"        SyncMoveOn {s_on}, task_list;")
+            lines.append("        bInSyncMove := TRUE;")
             if not is_rob1 and seg.segment_type == "weld":
                 lines.append("        SetLaserPower TRUE;")
 
@@ -886,10 +1072,11 @@ def _emit_task_module(
 
             if not is_rob1 and seg.segment_type == "weld":
                 lines.append("        SetLaserPower FALSE;")
-            lines.append("        SyncMoveOff sync_off;")
+            lines.append(f"        SyncMoveOff {s_of};")
+            lines.append("        bInSyncMove := FALSE;")
             lines.append("        ClkStop clkSeg;")
             lines.append("        nSegTime := ClkRead(clkSeg);")
-            lines.append("        WaitSyncTask sync_end, task_list;")
+            lines.append(f"        WaitSyncTask {s_en}, task_list;")
             lines.append(
                 f'        TPWrite "DUALWELD_TIMING|{tp_case}|{seg.seg_idx}|{seg.segment_type}|"'
                 " + ValToStr(Round(nSegTime\\Dec:=4));"
@@ -906,45 +1093,51 @@ def _emit_task_module(
                 "    ERROR",
             ]
         )
-        if is_rob1:
-            lines.extend(
-                [
-                    '        TPWrite "DUALWELD_ERR|ROB1|ERRNO=" + ValToStr(ERRNO);',
-                    f"        MoveL RelTool(CRobT(\\Tool:={tool.name}\\WObj:={wobj_name}),0,0,-80), "
-                    f"v100, fine, {tool.name}\\WObj:={wobj_name};",
-                    "        RAISE;",
-                ]
-            )
-        else:
-            lines.extend(
-                [
-                    "        SetLaserPower FALSE;",
-                    '        TPWrite "DUALWELD_ERR|ROB2|ERRNO=" + ValToStr(ERRNO);',
-                    f"        MoveL RelTool(CRobT(\\Tool:={tool.name}\\WObj:={wobj_name}),0,0,-80), "
-                    f"v100, fine, {tool.name}\\WObj:={wobj_name};",
-                    "        RAISE;",
-                ]
-            )
-        lines.extend(["    ENDPROC", ""])
+        if not is_rob1:
+            lines.append("        SetLaserPower FALSE;")
+        lines.extend(
+            [
+                f'        TPWrite "DUALWELD_ERR|{"ROB1" if is_rob1 else "ROB2"}|ERRNO=" + ValToStr(ERRNO);',
+                "        StopMove;",
+                "        ClearPath;",
+                "        IF bInSyncMove THEN",
+                "            bInSyncMove := FALSE;",
+                "        ENDIF",
+                "        Stop \\AllMoveTasks;",
+                "    ENDPROC",
+                "",
+            ]
+        )
 
     lines.extend(
         [
             "    PROC main()",
-            "        IF bEnablePowerOnWZ THEN",
-            "            SetupWorldZones;",
-            "        ENDIF",
+            "        SetupWorldZones;",
             f"        AccSet {acc_pct}, {ramp_pct};",
         ]
     )
     for _, proc_name, _ in cases:
         lines.append(f"        {proc_name};")
-    lines.append("    ERROR")
+    lines.extend(
+        [
+            "        IF bWZActive THEN",
+            "            WZFree wz_shared;",
+            "            bWZActive := FALSE;",
+            "        ENDIF",
+            "    ERROR",
+        ]
+    )
     if not is_rob1:
         lines.append("        SetLaserPower FALSE;")
     lines.extend(
         [
             f'        TPWrite "DUALWELD_MAIN_ERR|{"ROB1" if is_rob1 else "ROB2"}|ERRNO=" + ValToStr(ERRNO);',
-            "        TRYNEXT;",
+            "        StopMove;",
+            "        ClearPath;",
+            "        IF bInSyncMove THEN",
+            "            bInSyncMove := FALSE;",
+            "        ENDIF",
+            "        Stop \\AllMoveTasks;",
             "    ENDPROC",
             "ENDMODULE",
             "",
@@ -1021,6 +1214,8 @@ def compile_batch_timing_rapid(
                     "duplicates_filtered": c_seg.duplicates_filtered,
                     "lookahead_merged": c_seg.lookahead_merged,
                     "subdivisions_added": c_seg.subdivisions_added,
+                    "max_decimation_chord_mm": c_seg.max_decimation_chord_mm,
+                    "max_decimation_joint_deg": c_seg.max_decimation_joint_deg,
                     "min_seg_mm": c_seg.min_seg_mm,
                     "max_seg_mm": c_seg.max_seg_mm,
                     "zone_radius_mm": c_seg.zone_radius_mm,

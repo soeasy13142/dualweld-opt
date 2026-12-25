@@ -41,6 +41,11 @@ _ZONE_DEF_RE = re.compile(
 )
 _SYNC_ON_RE = re.compile(r"\bSyncMoveOn\b")
 _SYNC_OFF_RE = re.compile(r"\bSyncMoveOff\b")
+_SYNC_DECL_RE = re.compile(r"^\s*VAR\s+syncident\s+([A-Za-z_][A-Za-z0-9_]*)\s*;", re.MULTILINE)
+_SYNC_CALL_RE = re.compile(
+    r"^\s*(WaitSyncTask|SyncMoveOn|SyncMoveOff)\s+([A-Za-z_][A-Za-z0-9_]*)\s*[,;]",
+    re.MULTILINE,
+)
 
 
 def _extract_ids(mod: str) -> list[int]:
@@ -113,14 +118,21 @@ def _assert_common_multimove_invariants(bundle: RapidBundle, *, timing_mode: str
         assert "RECORD weld_meta" in mod, label
         assert "ENDRECORD" in mod, label
         assert "PERS tasks task_list{2}" in mod, label
-        assert "VAR syncident sync_start;" in mod, label
-        assert "VAR syncident sync_end;" in mod, label
         assert "WaitSyncTask" in mod, label
         assert "AccSet 60, 60;" in mod, label
-        assert "VAR wzstationary wz_shared;" in mod, label
+        assert "VAR wztemporary wz_shared;" in mod, label
         assert "VAR shapedata vol_shared;" in mod, label
-        assert "WZBoxDef" in mod, label
-        assert "WZLimSup" in mod, label
+        assert "VAR bool bWZActive := FALSE;" in mod, label
+        assert "VAR bool bInSyncMove := FALSE;" in mod, label
+        assert "WZBoxDef \\Outside, vol_shared" in mod, label
+        assert "WZLimSup \\Temp, wz_shared, vol_shared;" in mod, label
+        assert "WZFree wz_shared;" in mod, label
+        assert "bEnablePowerOnWZ" not in mod, label
+        assert "\n        SetupWorldZones;\n" in mod, label
+        assert "StopMove;" in mod, label
+        assert "ClearPath;" in mod, label
+        assert "Stop \\AllMoveTasks;" in mod, label
+        assert "TRYNEXT;" not in mod, label
         assert "ClkReset" in mod, label
         assert "ClkStart" in mod, label
         assert "ClkStop" in mod, label
@@ -129,6 +141,19 @@ def _assert_common_multimove_invariants(bundle: RapidBundle, *, timing_mode: str
         assert "ERROR" in mod, label
         assert mod.isascii(), f"{label} contains non-ASCII characters"
         assert max(len(line) for line in mod.splitlines()) <= 160, f"{label} has overly long line"
+
+        sync_decls = _SYNC_DECL_RE.findall(mod)
+        sync_calls = _SYNC_CALL_RE.findall(mod)
+        assert sync_decls and len(sync_decls) == len(set(sync_decls))
+        assert all(len(name) <= 32 for name in sync_decls)
+        used_idents = [ident for _, ident in sync_calls]
+        assert len(used_idents) == len(set(used_idents)), f"{label} reused a syncident"
+        assert set(used_idents) == set(sync_decls)
+
+    assert _SYNC_CALL_RE.findall(rob1) == _SYNC_CALL_RE.findall(rob2)
+    for entry in bundle.segment_manifest:
+        assert "max_decimation_chord_mm" in entry
+        assert "max_decimation_joint_deg" in entry
 
     assert "PERS tooldata tGripper" in rob1
     assert "PERS tooldata tLaserHead" in rob2
@@ -415,6 +440,15 @@ def test_calibration_generator_and_vc_log_parser(tmp_path: Path) -> None:
     assert manifest["case_id"] == "case2_oblique_saddle45"
     assert manifest["robots"]["T_ROB1"]["name"] == cfg.rob1.name
     assert manifest["robots"]["T_ROB2"]["name"] == cfg.rob2.name
+    wz = manifest["world_zones"]
+    assert wz["mode"] == "temporary_runtime"
+    assert wz["shape"] == "box_outside_lim_sup"
+    assert set(wz["world_bounds_mm"].keys()) == {"x", "y", "z"}
+    assert len(wz["T_ROB1_base_bounds_mm"]["low"]) == 3
+    assert len(wz["T_ROB1_base_bounds_mm"]["high"]) == 3
+    assert len(wz["T_ROB2_base_bounds_mm"]["low"]) == 3
+    assert len(wz["T_ROB2_base_bounds_mm"]["high"]) == 3
+    assert "POWER_ON" in wz["power_on_note"]
     assert len(manifest["meshes"]) == len(asset.part_names)
     for rel_mesh in manifest["meshes"].values():
         mesh_file = manifest_path.parent / rel_mesh
@@ -456,3 +490,222 @@ def test_calibration_generator_and_vc_log_parser(tmp_path: Path) -> None:
     assert cal_parsed["rob2"][1]["quat_wxyz"] == pytest.approx([0.707107, 0.0, 0.707107, 0.0])
     assert cal_parsed["dyn_probe"]["rob1"]["J1"] == pytest.approx(0.4120)
     assert cal_parsed["dyn_probe"]["rob2"]["J2"] == pytest.approx(0.2980)
+
+
+def test_calibration_dyn_probe_collision_free_and_serialized() -> None:
+    cfg = load_cell_config()
+    chain = DualArmClosedChain(cfg)
+    asset = build_builtin_weldment("case2_oblique_saddle45")
+    checker = DualArmCollisionChecker(cfg, chain, asset)
+
+    cal_bundle, ref = generate_fk_calibration_rapid(cfg, num_points=20, seed=7)
+    dyn = ref["dyn_probe"]
+    assert dyn["serialized"] is True
+
+    q1_base = np.deg2rad(dyn["rob1_base_q_deg"])
+    q2_base = np.deg2rad(dyn["rob2_base_q_deg"])
+    step_rad = math.radians(float(dyn["step_deg"]))
+
+    # Verify base pose and every single joint step pose (plus interpolated sweep) while partner is parked.
+    rep_base = checker.check_state(q1_base, q2_base)
+    assert rep_base.min_clearance_mm > 50.0, f"Base pose clearance too low: {rep_base}"
+
+    for j_idx in range(6):
+        q1_step = q1_base.copy()
+        q1_step[j_idx] += step_rad
+        rep_r1 = checker.check_state(q1_step, q2_base)
+        assert rep_r1.min_clearance_mm > 50.0, f"ROB1 J{j_idx + 1} step clearance too low: {rep_r1}"
+        sweep_r1 = checker.verify_trajectory_clearance(
+            np.vstack([np.concatenate([q1_base, q2_base]), np.concatenate([q1_step, q2_base])])
+        )
+        assert sweep_r1.min_clearance_mm > 50.0, f"ROB1 J{j_idx + 1} sweep clearance too low: {sweep_r1}"
+
+        q2_step = q2_base.copy()
+        q2_step[j_idx] += step_rad
+        rep_r2 = checker.check_state(q1_base, q2_step)
+        assert rep_r2.min_clearance_mm > 50.0, f"ROB2 J{j_idx + 1} step clearance too low: {rep_r2}"
+        sweep_r2 = checker.verify_trajectory_clearance(
+            np.vstack([np.concatenate([q1_base, q2_base]), np.concatenate([q1_base, q2_step])])
+        )
+        assert sweep_r2.min_clearance_mm > 50.0, f"ROB2 J{j_idx + 1} sweep clearance too low: {sweep_r2}"
+
+    # Verify WaitSyncTask serialization order: ROB_1 probes execute strictly between r1_beg and r1_end,
+    # while ROB_2 waits parked and executes strictly between r1_end and r2_end.
+    r1_mod = cal_bundle.rob1_module
+    r2_mod = cal_bundle.rob2_module
+    assert _SYNC_CALL_RE.findall(r1_mod) == _SYNC_CALL_RE.findall(r2_mod)
+    r1_idents = [ident for _, ident in _SYNC_CALL_RE.findall(r1_mod)]
+    assert r1_idents == [
+        "sync_dyn_r1_beg",
+        "sync_dyn_r1_end",
+        "sync_dyn_r2_end",
+        "sync_cal_start",
+        "sync_cal_end",
+    ]
+    assert (
+        r1_mod.index("WaitSyncTask sync_cal_start")
+        < r1_mod.index("RunFkCalibration;")
+        < r1_mod.index("WaitSyncTask sync_cal_end")
+        < r1_mod.index("RunDynAccProbe;")
+    )
+    assert (
+        r1_mod.index("WaitSyncTask sync_dyn_r1_beg")
+        < r1_mod.index("DUALWELD_DYN|ROB1|J1|")
+        < r1_mod.index("DUALWELD_DYN|ROB1|J6|")
+        < r1_mod.index("WaitSyncTask sync_dyn_r1_end")
+        < r1_mod.index("WaitSyncTask sync_dyn_r2_end")
+    )
+    assert (
+        r2_mod.index("WaitSyncTask sync_dyn_r1_beg")
+        < r2_mod.index("WaitSyncTask sync_dyn_r1_end")
+        < r2_mod.index("DUALWELD_DYN|ROB2|J1|")
+        < r2_mod.index("DUALWELD_DYN|ROB2|J6|")
+        < r2_mod.index("WaitSyncTask sync_dyn_r2_end")
+    )
+
+
+def test_verifier_rejects_unsafe_error_handlers_and_reused_syncidents() -> None:
+    cfg = load_cell_config()
+    chain = DualArmClosedChain(cfg)
+    segs, topps = _make_synthetic_cycle(chain, seam_id="seam_err", n_weld=10)
+    bundle = compile_multimove_rapid(segs, topps, cfg, case_id="err_guard_case")
+
+    # Raw MoveL inside ERROR without StorePath must fail (ABB Error 41739).
+    bad_movel = bundle.rob1_module.replace(
+        "        StopMove;\n",
+        "        MoveL RelTool(CRobT(\\Tool:=tGripper\\WObj:=wobj0),0,0,-40), v100, fine, tGripper\\WObj:=wobj0;\n",
+        1,
+    )
+    with pytest.raises(ValueError, match="StorePath"):
+        verify_rapid_bundle(
+            RapidBundle(bad_movel, bundle.rob2_module, bundle.sync_count, bundle.segment_manifest)
+        )
+
+    # Guarded StorePath -> MoveL -> RestoPath passes, while a follow-up MoveL after RestoPath fails.
+    good_guarded = bundle.rob1_module.replace(
+        "        StopMove;\n",
+        "        StorePath;\n"
+        "        MoveL RelTool(CRobT(\\Tool:=tGripper\\WObj:=wobj0),0,0,-40), v100, fine, tGripper\\WObj:=wobj0;\n"
+        "        RestoPath;\n"
+        "        StopMove;\n",
+        1,
+    )
+    verify_rapid_bundle(
+        RapidBundle(good_guarded, bundle.rob2_module, bundle.sync_count, bundle.segment_manifest)
+    )
+    bad_after_resto = good_guarded.replace(
+        "        RestoPath;\n",
+        "        RestoPath;\n"
+        "        MoveL RelTool(CRobT(\\Tool:=tGripper\\WObj:=wobj0),0,0,-40), v100, fine, tGripper\\WObj:=wobj0;\n",
+        1,
+    )
+    with pytest.raises(ValueError, match="StorePath"):
+        verify_rapid_bundle(
+            RapidBundle(bad_after_resto, bundle.rob2_module, bundle.sync_count, bundle.segment_manifest)
+        )
+
+    # TRYNEXT inside MultiMove main() ERROR handler must fail.
+    bad_trynext = bundle.rob1_module.replace(
+        '        TPWrite "DUALWELD_MAIN_ERR|ROB1|ERRNO=" + ValToStr(ERRNO);\n'
+        "        StopMove;\n"
+        "        ClearPath;\n"
+        "        IF bInSyncMove THEN\n"
+        "            bInSyncMove := FALSE;\n"
+        "        ENDIF\n"
+        "        Stop \\AllMoveTasks;\n",
+        '        TPWrite "DUALWELD_MAIN_ERR|ROB1|ERRNO=" + ValToStr(ERRNO);\n'
+        "        TRYNEXT;\n",
+        1,
+    )
+    with pytest.raises(ValueError, match="TRYNEXT"):
+        verify_rapid_bundle(
+            RapidBundle(bad_trynext, bundle.rob2_module, bundle.sync_count, bundle.segment_manifest)
+        )
+
+    # Reused syncident across distinct sync points must fail.
+    reused_r1 = bundle.rob1_module.replace("sync_st_c0_s1", "sync_st_c0_s0")
+    reused_r2 = bundle.rob2_module.replace("sync_st_c0_s1", "sync_st_c0_s0")
+    with pytest.raises(ValueError, match="syncident"):
+        verify_rapid_bundle(RapidBundle(reused_r1, reused_r2, bundle.sync_count, bundle.segment_manifest))
+
+    # Cross-task mismatched syncident must fail.
+    mismatch_r2 = bundle.rob2_module.replace("sync_st_c0_s0", "sync_st_c0_x0")
+    with pytest.raises(ValueError, match="syncident"):
+        verify_rapid_bundle(
+            RapidBundle(bundle.rob1_module, mismatch_r2, bundle.sync_count, bundle.segment_manifest)
+        )
+
+
+def test_curved_decimation_respects_geometric_bounds() -> None:
+    cfg = load_cell_config()
+    chain = DualArmClosedChain(cfg)
+
+    n_pts = 41
+    s_grid = np.linspace(0.0, 1.0, n_pts)
+    # Dense 0.005 s timestamps force Step 4 lookahead decimation on a sharply curved path.
+    t_grid = np.linspace(0.0, 0.005 * (n_pts - 1), n_pts)
+    q1_base = np.deg2rad([0.0, 10.0, -15.0, 0.0, 45.0, 0.0])
+    q2_base = np.deg2rad([0.0, 10.0, -10.0, 0.0, 45.0, 0.0])
+    q_traj = np.empty((n_pts, 12), dtype=np.float64)
+    for i, u in enumerate(s_grid):
+        ang = 2.0 * math.pi * u
+        q_traj[i, :6] = q1_base + np.deg2rad([
+            18.0 * math.sin(ang),
+            10.0 * math.cos(ang),
+            8.0 * math.sin(2.0 * ang),
+            0.0,
+            6.0 * math.cos(ang),
+            0.0,
+        ])
+        q_traj[i, 6:] = q2_base + np.deg2rad([
+            -16.0 * math.sin(ang),
+            12.0 * math.cos(ang),
+            -9.0 * math.sin(2.0 * ang),
+            0.0,
+            5.0 * math.sin(ang),
+            0.0,
+        ])
+
+    zeros_1d = np.zeros_like(s_grid)
+    zeros_2d = np.zeros_like(q_traj)
+    c1 = chain.rob1.compute_confdata(q_traj[0, :6], 0).as_tuple()
+    c2 = chain.rob2.compute_confdata(q_traj[0, 6:], 0).as_tuple()
+
+    seg_unwind = DualTrajectory(
+        segment_type="unwind",
+        seam_id="seam_curve",
+        s_grid=s_grid,
+        q_traj_rad=q_traj,
+        conf1=c1,
+        conf2=c2,
+    )
+    topp_unwind = ToppResult(
+        segment_type="unwind",
+        seam_id="seam_curve",
+        s_grid=s_grid,
+        t_grid=t_grid,
+        s_dot=zeros_1d,
+        s_ddot=zeros_1d,
+        q_vel_rad_s=zeros_2d,
+        q_acc_rad_s2=zeros_2d,
+        rel_tcp_speed_mm_s=zeros_1d,
+        bottleneck_labels=["ROB1_J1_Vel"] * n_pts,
+        const_speed_retention_pct=0.0,
+        total_time_s=float(t_grid[-1]),
+    )
+
+    unwind_bundle = compile_multimove_rapid([seg_unwind], [topp_unwind], cfg, case_id="curved_unwind")
+    u_entry = unwind_bundle.segment_manifest[0]
+    assert u_entry["num_emitted_waypoints"] > 10
+    assert 0.0 <= u_entry["max_decimation_chord_mm"] <= 5.0 + 1e-9
+    assert 0.0 <= u_entry["max_decimation_joint_deg"] <= 4.0 + 1e-9
+    assert all(dt >= 0.02 - 1e-9 for dt in _extract_times(unwind_bundle.rob1_module))
+
+    seg_weld = seg_unwind.model_copy(update={"segment_type": "weld"})
+    topp_weld = topp_unwind.model_copy(update={"segment_type": "weld"})
+    weld_bundle = compile_multimove_rapid([seg_weld], [topp_weld], cfg, case_id="curved_weld")
+    w_entry = weld_bundle.segment_manifest[0]
+    assert w_entry["num_emitted_waypoints"] > 20
+    assert 0.0 <= w_entry["max_decimation_chord_mm"] <= 0.05 + 1e-9
+    assert 0.0 <= w_entry["max_decimation_joint_deg"] <= 1.0 + 1e-9
+    assert all(dt >= 0.02 - 1e-9 for dt in _extract_times(weld_bundle.rob1_module))
