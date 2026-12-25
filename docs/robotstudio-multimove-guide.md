@@ -105,6 +105,7 @@ uv run --python 3.12 dualweld-opt export-rs --case case2_oblique_saddle45 --batc
    uv run --python 3.12 dualweld-opt bench --vc-timing artifacts/benchmark/vc_timing.json --out artifacts/benchmark
    ```
    脚本将自动读取 `vc_timing.json` 中的实测 `total_s`，重新绘制并覆盖 [fig4_vc_timing_validation.png](../artifacts/benchmark/fig4_vc_timing_validation.png)（散点落入 `±5%` 误差带即证明 TOPP-RA 速度剖面在真实 OmniCore 控制器上 100% 动力学可执行）。
+   > **校准口径提示**：`DUALWELD_TIMING|...|TOTAL|cycle`（`clkCase`）覆盖段间 `MoveAbsJ`、`WaitSyncTask`、`SyncMoveOn/Off` 与 `TPWrite` 通信开销，因此在与图 4 对标时会略高于 `sum(clkSeg)` 及离线预测的 `ToppResult.total_time_s` 之和。
 
 ### 阶段 3：`Case-2` 45° 斜交马鞍管 3D 挂接与全周期 0 error / 0 fatal 仿真录屏
 

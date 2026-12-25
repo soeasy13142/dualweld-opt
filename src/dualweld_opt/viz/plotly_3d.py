@@ -18,6 +18,7 @@ from dualweld_opt.models import DualTrajectory, ToppResult
 
 _MAX_ANIM_FRAMES = 72
 _MAX_DIAG_POINTS = 320
+_MAX_DISPLAY_FACES = 6000
 _VECTOR_LEN_MM = 180.0
 
 
@@ -91,11 +92,104 @@ def _build_combined_seam_local(segments: list[DualTrajectory]) -> np.ndarray | N
     return np.vstack(chunks)
 
 
+def _cluster_mesh_for_display(
+    verts: np.ndarray,
+    faces: np.ndarray,
+    max_faces: int = _MAX_DISPLAY_FACES,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Reduce dense display meshes via pure-NumPy spatial vertex clustering without mutating inputs."""
+    if faces.shape[0] <= max_faces:
+        return verts, faces
+
+    lo = verts.min(axis=0)
+    hi = verts.max(axis=0)
+    max_span = float(np.max(hi - lo))
+    if max_span <= 1e-9:
+        keep_idx = np.linspace(0, faces.shape[0] - 1, max_faces, dtype=np.int64)
+        f_sub = faces[keep_idx]
+        used, remapped = np.unique(f_sub, return_inverse=True)
+        return verts[used].copy(), remapped.reshape(f_sub.shape).astype(np.int64)
+
+    def _cluster_at(res: int) -> tuple[np.ndarray, np.ndarray]:
+        cell = max_span / float(res)
+        grid_idx = np.floor((verts - lo) / cell).astype(np.int64)
+        uniq_cells, inverse = np.unique(grid_idx, axis=0, return_inverse=True)
+        f_mapped = inverse[faces]
+        non_dup = (
+            (f_mapped[:, 0] != f_mapped[:, 1])
+            & (f_mapped[:, 1] != f_mapped[:, 2])
+            & (f_mapped[:, 0] != f_mapped[:, 2])
+        )
+        f_valid = f_mapped[non_dup]
+        if f_valid.shape[0] == 0:
+            return np.empty((0, 3), dtype=np.float64), np.empty((0, 3), dtype=np.int64)
+
+        f_sorted = np.sort(f_valid, axis=1)
+        _, uniq_face_idx = np.unique(f_sorted, axis=0, return_index=True)
+        f_out = f_valid[np.sort(uniq_face_idx)]
+
+        n_clusters = uniq_cells.shape[0]
+        counts = np.bincount(inverse, minlength=n_clusters).astype(np.float64)
+        v_out = np.column_stack(
+            [
+                np.bincount(inverse, weights=verts[:, axis], minlength=n_clusters) / counts
+                for axis in range(3)
+            ]
+        )
+
+        e1 = v_out[f_out[:, 1]] - v_out[f_out[:, 0]]
+        e2 = v_out[f_out[:, 2]] - v_out[f_out[:, 0]]
+        area2 = np.linalg.norm(np.cross(e1, e2), axis=1)
+        f_out = f_out[area2 > 1e-12]
+        if f_out.shape[0] == 0:
+            return np.empty((0, 3), dtype=np.float64), np.empty((0, 3), dtype=np.int64)
+
+        used, remapped = np.unique(f_out, return_inverse=True)
+        return v_out[used].astype(np.float64, copy=False), remapped.reshape(f_out.shape).astype(np.int64)
+
+    res_hi = max(4, min(256, int(math.ceil(math.sqrt(max_faces) * 1.5))))
+    v_hi, f_hi = _cluster_at(res_hi)
+    if f_hi.shape[0] <= max_faces and f_hi.shape[0] > 0:
+        return v_hi, f_hi
+
+    best_v: np.ndarray | None = None
+    best_f: np.ndarray | None = None
+    lo_r = 2
+    hi_r = res_hi - 1
+    while lo_r <= hi_r:
+        mid_r = (lo_r + hi_r) // 2
+        v_mid, f_mid = _cluster_at(mid_r)
+        if f_mid.shape[0] <= max_faces:
+            if f_mid.shape[0] > 0:
+                best_v, best_f = v_mid, f_mid
+            lo_r = mid_r + 1
+        else:
+            hi_r = mid_r - 1
+
+    if best_v is not None and best_f is not None:
+        return best_v, best_f
+
+    # Fallback for extreme overlapping co-located geometry where even coarse clustering exceeds cap.
+    v_fb, f_fb = _cluster_at(2)
+    if f_fb.shape[0] > max_faces:
+        keep_idx = np.linspace(0, f_fb.shape[0] - 1, max_faces, dtype=np.int64)
+        f_sub = f_fb[keep_idx]
+        used, remapped = np.unique(f_sub, return_inverse=True)
+        return v_fb[used].copy(), remapped.reshape(f_sub.shape).astype(np.int64)
+    if f_fb.shape[0] > 0:
+        return v_fb, f_fb
+
+    keep_idx = np.linspace(0, faces.shape[0] - 1, max_faces, dtype=np.int64)
+    f_sub = faces[keep_idx]
+    used, remapped = np.unique(f_sub, return_inverse=True)
+    return verts[used].copy(), remapped.reshape(f_sub.shape).astype(np.int64)
+
+
 def _prepare_display_mesh(weldment: WeldmentAsset) -> tuple[np.ndarray, np.ndarray]:
     """Return compact vertices and triangle indices suitable for lightweight Plotly Mesh3d."""
     verts = np.asarray(weldment.mesh_combined.vertices, dtype=np.float64)
     faces = np.asarray(weldment.mesh_combined.faces, dtype=np.int64)
-    return verts, faces
+    return _cluster_mesh_for_display(verts, faces, max_faces=_MAX_DISPLAY_FACES)
 
 
 def export_interactive_3d_html(

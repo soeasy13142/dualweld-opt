@@ -250,8 +250,11 @@ def _fmt_robtarget(
     return f"CONST robtarget {name} := [{p_str},[{q_str}],{c_str},[9E9,9E9,9E9,9E9,9E9,9E9]];", quat
 
 
-def _fmt_zonedata(name: str, radius_mm: float) -> str:
-    r_ori = radius_mm * 1.5
+def _fmt_zonedata(name: str, radius_mm: float, min_seg_mm: float) -> str:
+    if min_seg_mm < 0.0:
+        raise ValueError(f"min_seg_mm must be non-negative, got {min_seg_mm}")
+    r_ori_raw = min(radius_mm * 1.5, 0.45 * min_seg_mm)
+    r_ori = max(radius_mm, math.floor(r_ori_raw * 1000.0) / 1000.0)
     ang_ori = min(max(radius_mm * 0.15, 0.02), 1.0)
     return (
         f"CONST zonedata {name} := [FALSE,{_fmt_num(radius_mm)},"
@@ -965,7 +968,7 @@ def _emit_task_module(
 
             if seg.zone_radius_mm > 0.0:
                 z_name = f"z_c{c_idx}_s{seg.seg_idx}"
-                lines.append(f"    {_fmt_zonedata(z_name, seg.zone_radius_mm)}")
+                lines.append(f"    {_fmt_zonedata(z_name, seg.zone_radius_mm, seg.min_seg_mm)}")
             else:
                 z_name = "fine"
 
@@ -1045,7 +1048,7 @@ def _emit_task_module(
                 f"        ! Segment {seg.seg_idx}: {seg.segment_type} ({seg.seam_id}) "
                 f"min={_fmt_num(seg.min_seg_mm, 2)}mm z={_fmt_num(seg.zone_radius_mm, 3)}mm"
             )
-            lines.append(f"        MoveAbsJ {j_name}, {v_name}, fine, {tool.name}\\WObj:={wobj_name};")
+            lines.append(f"        MoveAbsJ {j_name}, {v_name}, fine, {tool.name}\\WObj:=wobj0;")
             lines.append(f"        WaitSyncTask {s_st}, task_list;")
             if seg_pos == 0:
                 lines.append("        ClkReset clkCase;")

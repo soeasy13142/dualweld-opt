@@ -115,7 +115,7 @@ flowchart LR
 | Case-4 加强筋双焊缝框架 (`case4_ribbed_frame_multi`) | B3 阶段一全局DP (`b3_stage1_dp`) | ✗ | ✗ | -0.70 | 0.00 / 0.00 | 0.0000 / 0.0000 | 0.2044 | 39.83 | 1752.32 | 0.0 | 29.468 (1.0×:22.826) | 60.10 |
 | Case-4 加强筋双焊缝框架 (`case4_ribbed_frame_multi`) | Ours 全局DP+C²样条+耦合TOPP-RA (`ours`) | ✓ | ✓ | 5.17 | 9.61 / 6.71 | 0.0000 / 0.0000 | 0.0938 | 42.19 | 799.79 | 0.0 | 21.366 | 270.78 |
 
-> 注：`B3 阶段一全局DP` 节拍默认按 `0.6×` 保守恒速缩放统计（防止离散拐点触发关节加速度超限），括号内同步列出 `1.0×` 名义上限对照节拍以保证对比透明。
+> 注：`B3 阶段一全局DP` 的节拍与 `恒速保持率 (%)` 默认按 `0.6×` 保守缩放统计（即相对 `0.6 × 120 = 72 mm/s` 保守目标衡量，防止离散拐点触发关节加速度超限），而 `Ours (1.0×)` 按完整 `120 mm/s` 名义目标衡量；表中节拍括号内同步列出 `1.0×` 名义上限对照节拍。 同口径 `1.0×` 对照（`b3_nominal_retention_pct`）：`Case-1`: `Ours 3.9%` vs `B3 1.0× 1.1%`；`Case-2`: `Ours 19.6%` vs `B3 1.0× 0.6%`；`Case-3`: `Ours 76.0%` vs `B3 1.0× 68.1%`；`Case-4`: `Ours 0.0%` vs `B3 1.0× 0.0%`。
 
 ### 3.2 高速激光焊速灵敏度分析（`Case-2` 45° 斜交马鞍管 · `ours`）
 
@@ -165,7 +165,11 @@ uv run --python 3.12 pytest
 ### 第 2 步：一键运行 5 方法 × 4 焊件全量消融实验并生成 4 张 300 DPI 论文图
 
 ```bash
+# 全量 5x4 消融（预计耗时约 4–6 分钟；其中 Case-4 Ours 因 95 mm 加强筋碰撞升级与 12-DOF Bi-RRT-Connect 约占 4.5 分钟）
 uv run --python 3.12 dualweld-opt bench --out artifacts/benchmark
+
+# 快速烟测（仅跑 Case-2 约 1 分钟）
+uv run --python 3.12 dualweld-opt bench --cases case2_oblique_saddle45 --out artifacts/benchmark_quick
 ```
 
 执行完成后将在 `artifacts/benchmark/` 输出 `ablation_table.md`、`ablation_table.csv`、`benchmark_summary.json` 及 `fig1`–`fig4` 的 `.png`（300 DPI）与 `.svg` 矢量图。

@@ -97,10 +97,11 @@ def extract_weldment_seams(
     return seams
 
 
-def _weighted_retention_pct(
-    weld_topps: list[ToppResult],
-    seams: list[SeamCurve],
+def weighted_retention_pct(
+    weld_topps: Sequence[ToppResult],
+    seams: Sequence[SeamCurve],
 ) -> float:
+    """Return seam-length-weighted constant-speed retention percentage across weld segments."""
     if not weld_topps:
         return 0.0
     seam_len_by_id = {s.seam_id: float(s.total_length_mm) for s in seams}
@@ -266,10 +267,29 @@ def _build_ablation_markdown(
             f"{clr_str} | {grav_str} | {err_str} | {sig_str} | {q5_str} | {jerk_str} | {ret_str} | {t_str} | {solve_str} |"
         )
 
+    b3_ret_note = ""
+    if b3_nominal:
+        row_by_key = {(m.case_id, m.method): m for m in rows}
+        pairs: list[str] = []
+        for cid, nom in b3_nominal.items():
+            if "b3_nominal_retention_pct" not in nom:
+                continue
+            ours_m = row_by_key.get((cid, "ours"))
+            short_case = _CASE_DISPLAY_ZH.get(cid, cid).split()[0]
+            if ours_m is not None:
+                pairs.append(
+                    f"`{short_case}`: `Ours {ours_m.const_speed_retention_pct:.1f}%` vs `B3 1.0× {nom['b3_nominal_retention_pct']:.1f}%`"
+                )
+            else:
+                pairs.append(f"`{short_case}`: `B3 1.0× {nom['b3_nominal_retention_pct']:.1f}%`")
+        if pairs:
+            b3_ret_note = "同口径 `1.0×` 对照（`b3_nominal_retention_pct`）：" + "；".join(pairs) + "。"
+
     lines.extend(
         [
             "",
-            "> 注：`B3 阶段一全局DP` 节拍默认按 `0.6×` 保守恒速缩放统计（防止离散拐点触发关节加速度超限），括号内同步列出 `1.0×` 名义上限对照节拍以保证对比透明。",
+            "> 注：`B3 阶段一全局DP` 的节拍与 `恒速保持率 (%)` 默认按 `0.6×` 保守缩放统计（即相对 `0.6 × 120 = 72 mm/s` 保守目标衡量，防止离散拐点触发关节加速度超限），而 `Ours (1.0×)` 按完整 `120 mm/s` 名义目标衡量；表中节拍括号内同步列出 `1.0×` 名义上限对照节拍。"
+            + (f" {b3_ret_note}" if b3_ret_note else ""),
             "",
         ]
     )
@@ -356,7 +376,7 @@ def run_ablation_benchmark(
                 b3_nominal_timing[case_id] = {
                     "b3_nominal_time_s": float(sum(tr.total_time_s for tr in topp_nom)),
                     "b3_nominal_weld_time_s": float(sum(tr.total_time_s for tr in nom_weld_topps)),
-                    "b3_nominal_retention_pct": _weighted_retention_pct(nom_weld_topps, seams),
+                    "b3_nominal_retention_pct": weighted_retention_pct(nom_weld_topps, seams),
                 }
 
             # Gate feasibility and aggregate telemetry without letting empty 0.0 defaults pass as ideal.
@@ -373,7 +393,7 @@ def run_ablation_benchmark(
                 rms_acc = float(np.sqrt(np.mean([s.rms_acc_rad_s2 ** 2 for s in valid_weld_segs])))
                 rms_jerk = float(np.sqrt(np.mean([s.rms_jerk_rad_s3 ** 2 for s in valid_weld_segs])))
                 weld_topps = [tr for tr in topp_results if tr.segment_type == "weld"]
-                ret_pct = _weighted_retention_pct(weld_topps, seams)
+                ret_pct = weighted_retention_pct(weld_topps, seams)
                 total_time_s = float(sum(tr.total_time_s for tr in topp_results))
             else:
                 feasible = False
@@ -402,7 +422,7 @@ def run_ablation_benchmark(
                     rms_acc = float(np.sqrt(np.mean([s.rms_acc_rad_s2 ** 2 for s in valid_weld_segs])))
                     rms_jerk = float(np.sqrt(np.mean([s.rms_jerk_rad_s3 ** 2 for s in valid_weld_segs])))
                     weld_topps = [tr for tr in topp_results if tr.segment_type == "weld"]
-                    ret_pct = _weighted_retention_pct(weld_topps, seams)
+                    ret_pct = weighted_retention_pct(weld_topps, seams)
                     total_time_s = float(sum(tr.total_time_s for tr in topp_results))
 
             metrics = BenchmarkMetrics(
@@ -457,7 +477,7 @@ def run_ablation_benchmark(
                     "speed_mm_s": float(spd),
                     "weld_time_s": float(sum(tr.total_time_s for tr in sw_welds)),
                     "cycle_time_s": float(sum(tr.total_time_s for tr in sw_topps)),
-                    "const_speed_retention_pct": _weighted_retention_pct(sw_welds, target_seams),
+                    "const_speed_retention_pct": weighted_retention_pct(sw_welds, target_seams),
                     "mean_rel_speed_mm_s": float(np.mean(rel_speeds)),
                     "max_rel_speed_mm_s": float(np.max(rel_speeds)),
                     "bottleneck_counts": raw_counts,

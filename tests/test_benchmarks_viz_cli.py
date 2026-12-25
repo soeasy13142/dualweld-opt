@@ -245,3 +245,143 @@ def test_cli_entry_points(tmp_path: Path) -> None:
     assert parse_proc.returncode == 0, parse_proc.stderr
     timing_data = json.loads(parsed_json.read_text(encoding="utf-8"))
     assert timing_data["case2_oblique_saddle45"]["total_s"] == pytest.approx(13.21)
+
+
+def test_cli_empty_and_infeasible_trajectory_returns_nonzero(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import numpy as np
+
+    import dualweld_opt.cli as cli_mod
+    from dualweld_opt.models import DualTrajectory
+
+    one_pt = DualTrajectory(
+        segment_type="weld",
+        seam_id="seam_0",
+        s_grid=np.array([0.0], dtype=np.float64),
+        q_traj_rad=np.zeros((1, 12), dtype=np.float64),
+        feasible=False,
+    )
+
+    for label, fake_segs in (("empty", []), ("single_pt", [one_pt])):
+        monkeypatch.setattr(cli_mod, "plan_weldment_full_cycle", lambda *a, _s=fake_segs, **kw: _s)
+
+        rc_plan = cli_mod.main(
+            ["plan", "--case", "case2_oblique_saddle45", "--out", str(tmp_path / f"plan_{label}")]
+        )
+        err_plan = capsys.readouterr().err
+        assert rc_plan == 2
+        assert "infeasible" in err_plan.lower() or "empty" in err_plan.lower()
+
+        rc_viz = cli_mod.main(
+            ["viz", "--case", "case2_oblique_saddle45", "--out", str(tmp_path / f"viz_{label}.html")]
+        )
+        err_viz = capsys.readouterr().err
+        assert rc_viz == 2
+        assert "infeasible" in err_viz.lower() or "empty" in err_viz.lower()
+
+
+def test_cli_plan_uses_length_weighted_retention_pct(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    import dualweld_opt.cli as cli_mod
+    from dualweld_opt.models import DualTrajectory, ToppResult
+
+    s_grid = np.array([0.0, 1.0], dtype=np.float64)
+    q_traj = np.zeros((2, 12), dtype=np.float64)
+    fake_seams = [
+        SimpleNamespace(seam_id="seam_short", total_length_mm=100.0),
+        SimpleNamespace(seam_id="seam_long", total_length_mm=300.0),
+    ]
+    fake_segs = [
+        DualTrajectory(segment_type="weld", seam_id="seam_short", s_grid=s_grid, q_traj_rad=q_traj, feasible=True),
+        DualTrajectory(segment_type="weld", seam_id="seam_long", s_grid=s_grid, q_traj_rad=q_traj, feasible=True),
+    ]
+    fake_topps = [
+        ToppResult(
+            segment_type="weld",
+            seam_id="seam_short",
+            s_grid=s_grid,
+            t_grid=np.array([0.0, 1.0]),
+            s_dot=np.zeros(2),
+            s_ddot=np.zeros(2),
+            q_vel_rad_s=np.zeros((2, 12)),
+            q_acc_rad_s2=np.zeros((2, 12)),
+            rel_tcp_speed_mm_s=np.full(2, 120.0),
+            bottleneck_labels=["Laser_ConstSpeed", "Laser_ConstSpeed"],
+            const_speed_retention_pct=100.0,
+            total_time_s=1.0,
+        ),
+        ToppResult(
+            segment_type="weld",
+            seam_id="seam_long",
+            s_grid=s_grid,
+            t_grid=np.array([0.0, 3.0]),
+            s_dot=np.zeros(2),
+            s_ddot=np.zeros(2),
+            q_vel_rad_s=np.zeros((2, 12)),
+            q_acc_rad_s2=np.zeros((2, 12)),
+            rel_tcp_speed_mm_s=np.full(2, 100.0),
+            bottleneck_labels=["ROB1_J1_Vel", "ROB1_J1_Vel"],
+            const_speed_retention_pct=20.0,
+            total_time_s=3.0,
+        ),
+    ]
+    fake_asset = SimpleNamespace(case_id="multi_seam_mock")
+    fake_bundle = SimpleNamespace(sync_count=2)
+
+    monkeypatch.setattr(cli_mod, "_load_weldment_and_seams", lambda *a, **kw: (fake_asset, fake_seams))
+    monkeypatch.setattr(cli_mod, "DualArmCollisionChecker", lambda *a, **kw: object())
+    monkeypatch.setattr(cli_mod, "plan_weldment_full_cycle", lambda *a, **kw: fake_segs)
+    monkeypatch.setattr(cli_mod, "solve_full_cycle_toppra", lambda *a, **kw: fake_topps)
+    monkeypatch.setattr(cli_mod, "compile_multimove_rapid", lambda *a, **kw: fake_bundle)
+    monkeypatch.setattr(cli_mod, "export_station_manifest", lambda *a, out_dir=None, **kw: tmp_path / "m.json")
+    monkeypatch.setattr(cli_mod, "export_interactive_3d_html", lambda *a, **kw: tmp_path / "v.html")
+
+    out_dir = tmp_path / "weighted_plan"
+    rc = cli_mod.main(["plan", "--case", "case2_oblique_saddle45", "--out", str(out_dir)])
+    assert rc == 0
+    summary = json.loads((out_dir / "plan_summary.json").read_text(encoding="utf-8"))
+    # (100 * 100% + 300 * 20%) / 400 = 40.0%, NOT unweighted mean 60.0%.
+    assert summary["const_speed_retention_pct"] == pytest.approx(40.0)
+
+
+def test_prepare_display_mesh_decimates_dense_mesh() -> None:
+    import numpy as np
+    import trimesh
+
+    from dualweld_opt.geometry import WeldmentAsset
+    from dualweld_opt.viz.plotly_3d import _prepare_display_mesh
+
+    dense = trimesh.creation.icosphere(subdivisions=5, radius=100.0)
+    assert len(dense.faces) > 10_000
+    orig_faces = int(len(dense.faces))
+    asset = WeldmentAsset(
+        case_id="dense_synthetic",
+        mesh_combined=dense,
+        part_meshes=[dense],
+        part_names=["dense"],
+        grasp_transform=np.eye(4, dtype=np.float64),
+        seam_specs=[],
+    )
+
+    verts, faces = _prepare_display_mesh(asset)
+    assert len(dense.faces) == orig_faces
+    assert 0 < len(faces) <= 6000
+    assert verts.ndim == 2 and verts.shape[1] == 3
+    assert faces.ndim == 2 and faces.shape[1] == 3
+    assert int(faces.min()) >= 0 and int(faces.max()) < len(verts)
+    assert np.all(faces[:, 0] != faces[:, 1])
+    assert np.all(faces[:, 1] != faces[:, 2])
+    assert np.all(faces[:, 0] != faces[:, 2])
+    e1 = verts[faces[:, 1]] - verts[faces[:, 0]]
+    e2 = verts[faces[:, 2]] - verts[faces[:, 0]]
+    areas = 0.5 * np.linalg.norm(np.cross(e1, e2), axis=1)
+    assert np.all(areas > 1e-12)

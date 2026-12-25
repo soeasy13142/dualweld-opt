@@ -232,3 +232,17 @@ def test_review_focus_4_empty_acc_interval_handled_without_nan():
     # Confirm solver actually throttled u well below u_vel at the curvature spike center.
     mid = s_grid.shape[0] // 2
     assert res.s_dot[mid] ** 2 < 0.5 * u_vel_arr[mid]
+
+
+def test_weld_segment_without_seam_points_raises():
+    """Weld segments missing seam_points_part_mm must fail fast instead of dropping speed cap."""
+    cfg = load_cell_config()
+    traj = DualTrajectory(
+        segment_type="weld",
+        seam_id="missing_seam_pts",
+        s_grid=np.array([0.0, 0.5, 1.0], dtype=np.float64),
+        q_traj_rad=np.zeros((3, 12), dtype=np.float64),
+        seam_points_part_mm=None,
+    )
+    with pytest.raises(ValueError, match="seam_points_part_mm"):
+        solve_coupled_toppra(traj, cfg)

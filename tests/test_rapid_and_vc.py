@@ -38,6 +38,8 @@ _ID_RE = re.compile(r"\\ID:=\s*(-?\d+)")
 _T_RE = re.compile(r"\\T:=\s*(-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)")
 _ZONE_DEF_RE = re.compile(
     r"CONST\s+zonedata\s+(\w+)\s*:=\s*\[\s*FALSE\s*,\s*([0-9.eE+-]+)\s*,"
+    r"\s*([0-9.eE+-]+)\s*,\s*([0-9.eE+-]+)\s*,\s*([0-9.eE+-]+)\s*,"
+    r"\s*([0-9.eE+-]+)\s*,\s*([0-9.eE+-]+)\s*\]\s*;"
 )
 _SYNC_ON_RE = re.compile(r"\bSyncMoveOn\b")
 _SYNC_OFF_RE = re.compile(r"\bSyncMoveOff\b")
@@ -57,7 +59,28 @@ def _extract_times(mod: str) -> list[float]:
 
 
 def _extract_zone_radii(mod: str) -> dict[str, float]:
-    return {name: float(val) for name, val in _ZONE_DEF_RE.findall(mod)}
+    return {m.group(1): float(m.group(2)) for m in _ZONE_DEF_RE.finditer(mod)}
+
+
+def _extract_zone_tcp_and_ori(mod: str) -> dict[str, tuple[float, float]]:
+    return {m.group(1): (float(m.group(2)), float(m.group(3))) for m in _ZONE_DEF_RE.finditer(mod)}
+
+
+def _assert_moveabsj_uses_wobj0_outside_sync(mod: str, label: str) -> None:
+    in_sync = False
+    for line_no, raw in enumerate(mod.splitlines(), start=1):
+        code = raw.split("!", 1)[0].strip()
+        if not code:
+            continue
+        if _SYNC_ON_RE.search(code):
+            in_sync = True
+            continue
+        if _SYNC_OFF_RE.search(code):
+            in_sync = False
+            continue
+        if not in_sync and code.startswith("MoveAbsJ"):
+            assert "wobj_part_rob1" not in code, f"{label}:{line_no} MoveAbsJ uses moving wobj_part_rob1: {code}"
+            assert r"\WObj:=wobj0" in code, f"{label}:{line_no} MoveAbsJ outside SyncMoveOn must use wobj0: {code}"
 
 
 def _make_synthetic_cycle(
@@ -151,9 +174,24 @@ def _assert_common_multimove_invariants(bundle: RapidBundle, *, timing_mode: str
         assert set(used_idents) == set(sync_decls)
 
     assert _SYNC_CALL_RE.findall(rob1) == _SYNC_CALL_RE.findall(rob2)
+    _assert_moveabsj_uses_wobj0_outside_sync(rob1, "T_ROB1")
+    _assert_moveabsj_uses_wobj0_outside_sync(rob2, "T_ROB2")
+    case_order: list[str] = []
+    min_seg_by_zone: dict[str, float] = {}
     for entry in bundle.segment_manifest:
         assert "max_decimation_chord_mm" in entry
         assert "max_decimation_joint_deg" in entry
+        cid = entry["case_id"]
+        if cid not in case_order:
+            case_order.append(cid)
+        c_idx = case_order.index(cid)
+        min_seg_by_zone[f"z_c{c_idx}_s{entry['seg_idx']}"] = float(entry["min_seg_mm"])
+    for label, mod in (("T_ROB1", rob1), ("T_ROB2", rob2)):
+        for z_name, (r_tcp, r_ori) in _extract_zone_tcp_and_ori(mod).items():
+            min_seg = min_seg_by_zone[z_name]
+            assert r_tcp <= r_ori, f"{label} {z_name}: pzone_ori ({r_ori}) < pzone_tcp ({r_tcp})"
+            assert r_ori <= 0.45 * min_seg + 1e-9, f"{label} {z_name}: pzone_ori ({r_ori}) > 0.45 * {min_seg}"
+            assert r_ori <= 0.5 * min_seg, f"{label} {z_name}: pzone_ori ({r_ori}) > 0.5 * {min_seg}"
 
     assert "PERS tooldata tGripper" in rob1
     assert "PERS tooldata tLaserHead" in rob2
@@ -329,11 +367,20 @@ def test_review_focus_5_duplicate_point_filtering_and_zone_clamping() -> None:
 
     max_allowed_zone = min(cfg.process.zone_radius_mm, 0.5, 0.35 * entry["min_seg_mm"])
     for mod in (bundle.rob1_module, bundle.rob2_module):
-        zones = _extract_zone_radii(mod)
+        zones = _extract_zone_tcp_and_ori(mod)
         assert zones, "Expected at least one custom continuous zonedata constant"
-        for radius in zones.values():
-            assert 0.0 < radius <= max_allowed_zone + 1e-9
+        for r_tcp, r_ori in zones.values():
+            assert 0.0 < r_tcp <= max_allowed_zone + 1e-9
+            assert r_tcp <= r_ori <= 0.45 * entry["min_seg_mm"] + 1e-9
+            assert r_ori <= 0.5 * entry["min_seg_mm"]
         assert "fine, t" in mod
+
+    # Direct check on tight 1.0 mm segment: 1.5 * 0.35 = 0.525 > 0.500 must be capped to 0.450.
+    from dualweld_opt.rapid.emitter import _fmt_zonedata
+
+    tight_zone_decl = _fmt_zonedata("z_tight", 0.350, 1.000)
+    tight_zones = _extract_zone_tcp_and_ori(tight_zone_decl)
+    assert tight_zones["z_tight"] == pytest.approx((0.35, 0.45), abs=1e-9)
 
     ts1 = _extract_times(bundle.rob1_module)
     assert all(dt >= 0.02 - 1e-9 for dt in ts1)

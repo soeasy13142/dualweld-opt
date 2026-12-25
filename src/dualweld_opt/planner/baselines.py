@@ -599,6 +599,56 @@ def _nullspace_gradient(
     return 0.6 * grad_lim + 0.12 * grad_man + 0.8 * grad_grav
 
 
+def _infer_arm_branch_and_q5_sign(robot, q_rad: np.ndarray) -> tuple[int, int]:
+    """Return ``(branch_id, q5_sign)`` matching ``RobotKinematics.solve_ik_8branch``."""
+    qk = robot._to_kin(q_rad)
+    t_0_wrist = robot._t_base_world @ robot.fk_link_frames(q_rad)[5]
+    wx, wy = float(t_0_wrist[0, 3]), float(t_0_wrist[1, 3])
+    r_w = wx * math.cos(float(qk[0])) + wy * math.sin(float(qk[0]))
+    branch_s = 0 if r_w >= 0.0 else 1
+
+    theta3 = math.atan2(
+        math.sin(float(qk[2]) - robot._phi34),
+        math.cos(float(qk[2]) - robot._phi34),
+    )
+    branch_e = 0 if math.cos(theta3) >= 0.0 else 1
+
+    q5_wrapped = math.atan2(math.sin(float(qk[4])), math.cos(float(qk[4])))
+    branch_w = 0 if q5_wrapped >= 0.0 else 1
+    q5_sign = 1 if float(q_rad[4]) >= 0.0 else -1
+    return (branch_s << 2) | (branch_e << 1) | branch_w, q5_sign
+
+
+def _check_branch_consistency(
+    q_traj: np.ndarray,
+    closed_chain: DualArmClosedChain,
+    *,
+    branch1_id: int | None = None,
+    branch2_id: int | None = None,
+) -> bool:
+    """Return True iff both arms preserve a single IK branch and q5 sign across ``q_traj``."""
+    if q_traj.shape[0] == 0:
+        return False
+    b1_set: set[int] = set()
+    b2_set: set[int] = set()
+    s1_set: set[int] = set()
+    s2_set: set[int] = set()
+    for k in range(q_traj.shape[0]):
+        b1, s1 = _infer_arm_branch_and_q5_sign(closed_chain.rob1, q_traj[k, :6])
+        b2, s2 = _infer_arm_branch_and_q5_sign(closed_chain.rob2, q_traj[k, 6:])
+        b1_set.add(b1)
+        b2_set.add(b2)
+        s1_set.add(s1)
+        s2_set.add(s2)
+    if len(b1_set) != 1 or len(b2_set) != 1 or len(s1_set) != 1 or len(s2_set) != 1:
+        return False
+    if branch1_id is not None and next(iter(b1_set)) != int(branch1_id):
+        return False
+    if branch2_id is not None and next(iter(b2_set)) != int(branch2_id):
+        return False
+    return True
+
+
 def _solve_b2_local_clik(
     seam: SeamCurve,
     grasp_tf: np.ndarray,
@@ -727,6 +777,12 @@ def _solve_b2_local_clik(
             q_cur = np.clip(q_cur + dq, lo, hi)
         q_traj[k] = q_cur
 
+    branch_ok = _check_branch_consistency(
+        q_traj,
+        closed_chain,
+        branch1_id=b1_init,
+        branch2_id=b2_init,
+    )
     traj = _evaluate_weld_telemetry(
         q_traj,
         s_eval,
@@ -738,7 +794,7 @@ def _solve_b2_local_clik(
         checker,
         branch1_id=b1_init,
         branch2_id=b2_init,
-        branch_consistent=True,
+        branch_consistent=branch_ok,
     )
     return traj, b1_init, b2_init
 

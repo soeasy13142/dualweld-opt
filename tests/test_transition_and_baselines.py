@@ -349,3 +349,35 @@ def test_winding_k1_requires_closed_and_closure_ok(
     )
     assert open_eval.closed is False
     assert open_eval.winding_k1 == 0
+
+
+def test_b2_branch_consistency_detects_q5_and_branch_flips() -> None:
+    from dualweld_opt.planner.baselines import (
+        _check_branch_consistency,
+        _infer_arm_branch_and_q5_sign,
+    )
+
+    cfg = load_cell_config()
+    chain = DualArmClosedChain(cfg)
+    q1 = np.deg2rad([0.0, 20.0, -15.0, 0.0, 45.0, 0.0])
+    q2 = np.deg2rad([0.0, 15.0, -10.0, 0.0, 45.0, 0.0])
+    b1, _ = _infer_arm_branch_and_q5_sign(chain.rob1, q1)
+    b2, _ = _infer_arm_branch_and_q5_sign(chain.rob2, q2)
+
+    q_const = np.vstack([np.concatenate([q1, q2]), np.concatenate([q1 + 0.02, q2 - 0.02])])
+    assert _check_branch_consistency(q_const, chain, branch1_id=b1, branch2_id=b2) is True
+    assert _check_branch_consistency(q_const, chain, branch1_id=b1 ^ 1, branch2_id=b2) is False
+
+    # Flipping ROB_2 q5 sign must be detected as branch inconsistent.
+    q2_flip = q2.copy()
+    q2_flip[4] = -q2_flip[4]
+    q_wrist_flip = np.vstack([np.concatenate([q1, q2]), np.concatenate([q1, q2_flip])])
+    assert _check_branch_consistency(q_wrist_flip, chain, branch1_id=b1, branch2_id=b2) is False
+
+    # Flipping ROB_1 elbow branch (without changing q5 sign) must also be detected.
+    q1_elbow_flip = q1.copy()
+    q1_elbow_flip[2] = math.radians(-120.0)
+    b1_elbow, _ = _infer_arm_branch_and_q5_sign(chain.rob1, q1_elbow_flip)
+    assert b1_elbow != b1
+    q_elbow_traj = np.vstack([np.concatenate([q1, q2]), np.concatenate([q1_elbow_flip, q2])])
+    assert _check_branch_consistency(q_elbow_traj, chain, branch1_id=b1, branch2_id=b2) is False

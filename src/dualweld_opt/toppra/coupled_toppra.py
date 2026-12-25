@@ -462,7 +462,9 @@ def solve_coupled_toppra(
     if q_in.ndim != 2 or q_in.shape != (s_in.shape[0], 12) or not np.all(np.isfinite(q_in)):
         raise ValueError(f"traj.q_traj_rad must have finite shape ({s_in.shape[0]}, 12), got {q_in.shape}")
 
-    is_weld = (traj.segment_type == "weld") and (traj.seam_points_part_mm is not None)
+    if traj.segment_type == "weld" and traj.seam_points_part_mm is None:
+        raise ValueError("weld segment requires seam_points_part_mm to enforce laser weld speed cap")
+    is_weld = traj.segment_type == "weld"
     v_weld_target: float | None = None
     pts_in: np.ndarray | None = None
     if is_weld:

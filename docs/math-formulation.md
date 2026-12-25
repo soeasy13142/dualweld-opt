@@ -236,7 +236,7 @@ $$
   1. **运动学平滑项**：$J_{\text{smooth}} = \frac{1}{M_{\text{opt}}}\big(w_v \|\mathbf{v}\|_F^2 + w_a \|\mathbf{a}\|_F^2 + w_j \|\mathbf{j}\|_F^2\big)$；
   2. **软限位与腕部奇异势垒**：对进入距软限位 $12^\circ$ 余量、$|q_5| < 14^\circ$ 余量或 $\sigma_{\min}(J_i) < 0.09$ 的状态施加归一化二次铰链势垒 $\sum \max(0, \delta)^2 / \delta_{\text{margin}}^2$；
   3. **重力偏差角势垒**：基于 $\gamma = \arccos(\cos\gamma_x \cos\gamma_y)$ 惩罚超越软阈值的平焊倾角；
-  4. **主动集 4 类 3D 碰撞净空势垒**：在碰撞检测子集（含上轮密集扫描识别的紧净空热点）上，对 $d_{\min} < 22\text{ mm}$ 施加二次势垒，并在 $d_{\min} < 6\text{ mm}$ 叠加高陡度内墙，确保全轨迹满足 $d_{\min} \ge 10\text{ mm}$；
+  4. **主动集 4 类 3D 碰撞净空势垒**：在碰撞检测子集（含上轮密集扫描识别的紧净空热点）上，对 $d_{\min} < 22\text{ mm}$ 施加二次势垒，并在 $d_{\min} < 6\text{ mm}$ 叠加高陡度内墙，以 $10\text{ mm}$ 作为 Stage II 碰撞升级重优化目标（严格无碰撞可行性门槛为 $d_{\min} > 0\text{ mm}$；例如紧净空 `95 mm` 加强筋算例 `Case-4` 实测可达 $5.17\text{ mm}$ 无碰撞净空）；
   5. **解析链式法则梯度**：通过 12×9 阻尼伪逆敏感度矩阵 $\frac{\partial\mathbf{q}}{\partial\mathbf{r}} = \begin{bmatrix} J_1^\dagger T_{1,\mathbf{r}} \\ J_2^\dagger T_{2,\mathbf{r}} \end{bmatrix}$ 将关节空间梯度精确回传至 B-spline 控制点：
      $$
      \nabla_{\mathbf{C}} J = B^T \left[ \left(\frac{\partial\mathbf{q}}{\partial\mathbf{r}}\right)^T \frac{\partial J}{\partial\mathbf{q}} + \frac{\partial J}{\partial\mathbf{r}_{\text{loc}}} \right]

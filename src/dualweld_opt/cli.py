@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-
-from dualweld_opt.benchmarks import DEFAULT_METHODS, extract_weldment_seams, run_ablation_benchmark
+from dualweld_opt.benchmarks import (
+    DEFAULT_METHODS,
+    extract_weldment_seams,
+    run_ablation_benchmark,
+    weighted_retention_pct,
+)
 from dualweld_opt.collision import DualArmCollisionChecker
 from dualweld_opt.config import load_cell_config
 from dualweld_opt.geometry import (
@@ -78,6 +82,13 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     segments = plan_weldment_full_cycle(asset, seams, chain, checker, method=args.method, seed=42)
+    if not segments or any(s.q_traj_rad.shape[0] < 2 for s in segments):
+        print(
+            f"[plan] Error: planning failed or produced infeasible/empty trajectory "
+            f"for case={asset.case_id!r}, method={args.method!r}.",
+            file=sys.stderr,
+        )
+        return 2
     topp_scale = 0.6 if args.method == "b3_stage1_dp" else 1.0
     topp_results = solve_full_cycle_toppra(segments, cfg, conservative_scale=topp_scale)
 
@@ -107,7 +118,7 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         "max_ori_err_deg": float(max(s.max_ori_err_deg for s in weld_segs)) if weld_segs else 0.0,
         "min_sigma": float(min(s.min_sigma for s in segments)),
         "min_abs_q5_deg": float(min(s.min_abs_q5_deg for s in segments)),
-        "const_speed_retention_pct": float(np.mean([t.const_speed_retention_pct for t in weld_topps])) if weld_topps else 0.0,
+        "const_speed_retention_pct": weighted_retention_pct(weld_topps, seams),
         "total_time_s": float(sum(t.total_time_s for t in topp_results)),
         "sync_count": rapid_bundle.sync_count,
         "station_manifest": str(manifest_path),
@@ -147,6 +158,13 @@ def _cmd_viz(args: argparse.Namespace) -> int:
     checker = DualArmCollisionChecker(cfg, chain, asset)
 
     segments = plan_weldment_full_cycle(asset, seams, chain, checker, method=args.method, seed=42)
+    if not segments or any(s.q_traj_rad.shape[0] < 2 for s in segments):
+        print(
+            f"[viz] Error: planning failed or produced infeasible/empty trajectory "
+            f"for case={asset.case_id!r}, method={args.method!r}.",
+            file=sys.stderr,
+        )
+        return 2
     topp_scale = 0.6 if args.method == "b3_stage1_dp" else 1.0
     topp_results = solve_full_cycle_toppra(segments, cfg, conservative_scale=topp_scale)
 
