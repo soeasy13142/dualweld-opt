@@ -160,7 +160,6 @@ def _evaluate_weld_telemetry(
     winding_k1 = 0
     closure_ok = True
     if seam.closed:
-        winding_k1 = int(round(float(q1_all[-1, 5] - q1_all[0, 5]) / _TWO_PI))
         if float(np.max(np.abs(q2_all[-1] - q2_all[0]))) > math.radians(0.05):
             closure_ok = False
         tp0, tp1 = world_part_poses[0], world_part_poses[-1]
@@ -179,6 +178,8 @@ def _evaluate_weld_telemetry(
             >= _MAX_TRACK_ORI_ERR_DEG
         ):
             closure_ok = False
+        if closure_ok:
+            winding_k1 = int(round(float(q1_all[-1, 5] - q1_all[0, 5]) / _TWO_PI))
 
     feasible = (
         in_limits
@@ -681,18 +682,44 @@ def _solve_b2_local_clik(
                 break
 
             j_rel = closed_chain.relative_jacobian(q1, q2)
-            jjt = j_rel @ j_rel.T + (lam * lam) * eye6
-            j_pinv = j_rel.T @ np.linalg.solve(jjt, eye6)
-            dq_task = j_pinv @ (0.85 * e_twist)
+            grad_h = (
+                _nullspace_gradient(q_cur, samples[k], grasp_tf, closed_chain, lo, hi)
+                if it < 3
+                else None
+            )
+            # Active-set clamping: freeze saturated joints pushing further past their soft bounds
+            # and re-solve the reduced DLS step so remaining free joints compensate closed-chain error.
+            active = np.zeros(12, dtype=bool)
+            dq = np.zeros(12, dtype=np.float64)
+            bound_tol = 1e-6
+            for _ in range(4):
+                j_eff = j_rel.copy()
+                if np.any(active):
+                    j_eff[:, active] = 0.0
+                jjt = j_eff @ j_eff.T + (lam * lam) * eye6
+                j_pinv = j_eff.T @ np.linalg.solve(jjt, eye6)
+                dq_task = j_pinv @ (0.85 * e_twist)
 
-            # Inject nullspace gradient projection on initial iterations, then polish exact pose.
-            if it < 3:
-                null_proj = eye12 - j_pinv @ j_rel
-                grad_h = _nullspace_gradient(q_cur, samples[k], grasp_tf, closed_chain, lo, hi)
-                dq_null = null_proj @ (alpha_null * grad_h)
-                dq = dq_task + dq_null
-            else:
-                dq = dq_task
+                # Inject nullspace gradient projection on initial iterations, then polish exact pose.
+                if grad_h is not None:
+                    grad_eff = grad_h.copy()
+                    if np.any(active):
+                        grad_eff[active] = 0.0
+                    null_proj = eye12 - j_pinv @ j_eff
+                    dq_null = null_proj @ (alpha_null * grad_eff)
+                    dq = dq_task + dq_null
+                else:
+                    dq = dq_task
+
+                if np.any(active):
+                    dq[active] = 0.0
+                pushing_out = (
+                    ((q_cur <= lo + bound_tol) & (dq < -1e-12))
+                    | ((q_cur >= hi - bound_tol) & (dq > 1e-12))
+                ) & (~active)
+                if not np.any(pushing_out):
+                    break
+                active |= pushing_out
 
             max_d = float(np.max(np.abs(dq)))
             if max_d > max_sub_step:
@@ -1064,8 +1091,11 @@ def plan_weldment_full_cycle(
             )
 
         q_after = q_ret
-        # Post-weld safe unwind returning ROB_1 J4/J6 back to initial range after 360 deg winding.
-        if seam.closed and w_traj.winding_k1 != 0:
+        # Post-weld safe unwind returning ROB_1 J4/J6 back to initial range after 360 deg winding or large drift.
+        if seam.closed and (
+            w_traj.winding_k1 != 0
+            or abs(float(w_traj.q_traj_rad[-1, 5] - w_traj.q_traj_rad[0, 5])) > 0.75 * np.pi
+        ):
             q1_unwind = q_w_start[:6].copy()
             q2_unwind = _find_safe_unwind_q2(q1_unwind, q_ret[6:], closed_chain, checker, b2)
             q_unwind_goal = np.concatenate([q1_unwind, q2_unwind])

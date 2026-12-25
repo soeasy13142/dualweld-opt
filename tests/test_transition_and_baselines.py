@@ -15,6 +15,7 @@ from dualweld_opt.geometry import (
     extract_seam_from_dual_mesh,
 )
 from dualweld_opt.kinematics import DualArmClosedChain
+from dualweld_opt.kinematics.robot6dof import inv_tf
 from dualweld_opt.planner import (
     ContinuousOptConfig,
     DPPlannerConfig,
@@ -23,6 +24,8 @@ from dualweld_opt.planner import (
     refine_trajectory_continuous,
     solve_global_dp,
 )
+from dualweld_opt.planner.baselines import _evaluate_weld_telemetry
+from dualweld_opt.planner.global_dp import ContinuousSeam
 
 ALL_METHODS = (
     "b0_single_arm",
@@ -115,6 +118,19 @@ def case2_ours_segs(case2_bundle):
 
 
 @pytest.fixture(scope="module")
+def case2_b2_segs(case2_bundle):
+    _, chain2, asset2, seams2, checker2 = case2_bundle
+    return plan_weldment_full_cycle(
+        asset2,
+        seams2,
+        chain2,
+        checker2,
+        method="b2_local_clik",
+        seed=42,
+    )
+
+
+@pytest.fixture(scope="module")
 def case4_bundle():
     return _load_case("case4_ribbed_frame_multi")
 
@@ -173,7 +189,10 @@ def test_12dof_bi_rrt_connect_finds_collision_free_transition_around_rib(
     assert sweep_unwind.is_collision is False, f"Unwind collided: {sweep_unwind.pair_name} ({sweep_unwind.min_clearance_mm:.2f} mm)"
 
 
-def test_all_5_methods_run_and_show_expected_ablation_hierarchy_on_oblique45(case2_bundle) -> None:
+def test_all_5_methods_run_and_show_expected_ablation_hierarchy_on_oblique45(
+    case2_bundle,
+    case2_b2_segs,
+) -> None:
     cfg, chain, asset, seams, checker = case2_bundle
 
     with pytest.raises(ValueError, match="Unknown method"):
@@ -182,16 +201,19 @@ def test_all_5_methods_run_and_show_expected_ablation_hierarchy_on_oblique45(cas
     results = {}
     weld_by_method = {}
     for method in ALL_METHODS:
-        segs = plan_weldment_full_cycle(
-            asset,
-            seams,
-            chain,
-            checker,
-            method=method,
-            seed=42,
-            dp_config=DPPlannerConfig(),
-            opt_config=ContinuousOptConfig(),
-        )
+        if method == "b2_local_clik":
+            segs = case2_b2_segs
+        else:
+            segs = plan_weldment_full_cycle(
+                asset,
+                seams,
+                chain,
+                checker,
+                method=method,
+                seed=42,
+                dp_config=DPPlannerConfig(),
+                opt_config=ContinuousOptConfig(),
+            )
         assert isinstance(segs, list) and len(segs) >= 1
         assert all(seg.segment_type in VALID_SEGMENT_TYPES for seg in segs)
         welds = [seg for seg in segs if seg.segment_type == "weld"]
@@ -267,3 +289,63 @@ def test_transition_fast_path_and_joint_limit_validation(case2_bundle, case2_our
     q_bad[11] = math.radians(170.0)
     with pytest.raises(ValueError, match="violates joint limits"):
         plan_12dof_transition(q_s, q_bad, chain, checker, seed=42)
+
+
+def test_b2_active_set_clamping_compensates_saturated_joint(case2_bundle, case2_b2_segs) -> None:
+    cfg, chain, _, _, _ = case2_bundle
+    b2_weld = [seg for seg in case2_b2_segs if seg.segment_type == "weld"][0]
+    hi = np.deg2rad(
+        np.concatenate([chain.cfg.rob1.joint_upper_deg, chain.cfg.rob2.joint_upper_deg])
+    )
+    _assert_limits_strict(b2_weld.q_traj_rad, chain)
+    # Confirm ROB_1 J1 actually hits its upper soft bound on Case-2.
+    assert bool(np.any(b2_weld.q_traj_rad[:, 0] >= hi[0] - 1e-4))
+    # Active-set clamping keeps closed-chain tracking residual well below the
+    # naive post-hoc clip error (2.7522 mm / 0.1215 deg) while still honestly
+    # reporting B2's gravity violation and infeasibility.
+    assert b2_weld.max_pos_err_mm < 0.05
+    assert b2_weld.max_ori_err_deg < 0.05
+    assert b2_weld.max_gravity_dev_deg > cfg.process.max_gravity_dev_deg
+    assert b2_weld.feasible is False
+
+
+def test_winding_k1_requires_closed_and_closure_ok(
+    case2_bundle,
+    case2_ours_segs,
+    case2_b2_segs,
+) -> None:
+    _, chain, asset, seams, checker = case2_bundle
+
+    # Properly closed 360-deg trajectory reports |winding_k1| == 1.
+    ours_weld = [seg for seg in case2_ours_segs if seg.segment_type == "weld"][0]
+    assert ours_weld.closed is True
+    assert abs(ours_weld.winding_k1) == 1
+
+    # Non-closed/drifted B2 trajectory reports winding_k1 == 0 even with >200 deg J6 drift,
+    # while plan_weldment_full_cycle still emits the post-weld unwind reset segment.
+    b2_weld = [seg for seg in case2_b2_segs if seg.segment_type == "weld"][0]
+    b2_unwinds = [seg for seg in case2_b2_segs if seg.segment_type == "unwind"]
+    assert abs(math.degrees(float(b2_weld.q_traj_rad[-1, 5] - b2_weld.q_traj_rad[0, 5]))) > 200.0
+    assert b2_weld.winding_k1 == 0
+    assert len(b2_unwinds) == 1
+
+    # Open seam (closed=False) carrying a full 360-deg ROB_1 J6 turn also reports winding_k1 == 0.
+    open_seam = seams[0].model_copy(update={"closed": False})
+    s_grid = ours_weld.s_grid
+    samples = ContinuousSeam(open_seam, start_index=0).sample_grid(s_grid)
+    des_list = [
+        inv_tf(ours_weld.world_part_poses[k]) @ ours_weld.world_tcp2_poses[k]
+        for k in range(len(s_grid))
+    ]
+    open_eval = _evaluate_weld_telemetry(
+        ours_weld.q_traj_rad,
+        s_grid,
+        samples,
+        des_list,
+        open_seam,
+        np.asarray(asset.grasp_transform, dtype=np.float64),
+        chain,
+        checker,
+    )
+    assert open_eval.closed is False
+    assert open_eval.winding_k1 == 0
