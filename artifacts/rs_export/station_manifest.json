@@ -1,0 +1,407 @@
+{
+  "schema_version": "1.0",
+  "case_id": "case2_oblique_saddle45",
+  "robotware_target": "OmniCore RW 8.3.1",
+  "robots": {
+    "T_ROB1": {
+      "name": "IRB_2600_20_165",
+      "mechanical_unit": "ROB_1",
+      "base_pose": {
+        "pos_mm": [
+          0.0,
+          -850.0,
+          0.0
+        ],
+        "rz_deg": 90.0
+      },
+      "dh_mm": {
+        "d1": 445.0,
+        "a1": 150.0,
+        "a2": 700.0,
+        "a3": 115.0,
+        "d4": 795.0,
+        "d6": 85.0
+      },
+      "joint_lower_deg": [
+        -180.0,
+        -95.0,
+        -180.0,
+        -400.0,
+        -120.0,
+        -400.0
+      ],
+      "joint_upper_deg": [
+        180.0,
+        155.0,
+        75.0,
+        400.0,
+        120.0,
+        400.0
+      ],
+      "vel_limit_deg_s": [
+        175.0,
+        175.0,
+        175.0,
+        360.0,
+        360.0,
+        500.0
+      ],
+      "acc_limit_deg_s2": [
+        180.0,
+        160.0,
+        180.0,
+        320.0,
+        320.0,
+        400.0
+      ],
+      "tool": {
+        "name": "tGripper",
+        "tcp_pos_mm": [
+          0.0,
+          0.0,
+          140.0
+        ],
+        "tcp_quat_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "mass_kg": 12.0,
+        "cog_mm": [
+          0.0,
+          0.0,
+          95.0
+        ],
+        "standoff_mm": 0.0,
+        "collision_capsules": [
+          {
+            "p0_mm": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "p1_mm": [
+              0.0,
+              0.0,
+              85.0
+            ],
+            "radius_mm": 65.0,
+            "name": "gripper_rotary_base"
+          },
+          {
+            "p0_mm": [
+              0.0,
+              0.0,
+              85.0
+            ],
+            "p1_mm": [
+              0.0,
+              0.0,
+              130.0
+            ],
+            "radius_mm": 52.0,
+            "name": "gripper_jaw_housing"
+          }
+        ]
+      }
+    },
+    "T_ROB2": {
+      "name": "IRB_1600_10_145",
+      "mechanical_unit": "ROB_2",
+      "base_pose": {
+        "pos_mm": [
+          0.0,
+          850.0,
+          0.0
+        ],
+        "rz_deg": -90.0
+      },
+      "dh_mm": {
+        "d1": 486.5,
+        "a1": 150.0,
+        "a2": 700.0,
+        "a3": 0.0,
+        "d4": 600.0,
+        "d6": 65.0
+      },
+      "joint_lower_deg": [
+        -180.0,
+        -90.0,
+        -245.0,
+        -200.0,
+        -115.0,
+        -165.0
+      ],
+      "joint_upper_deg": [
+        180.0,
+        150.0,
+        65.0,
+        200.0,
+        115.0,
+        165.0
+      ],
+      "vel_limit_deg_s": [
+        180.0,
+        180.0,
+        185.0,
+        385.0,
+        400.0,
+        460.0
+      ],
+      "acc_limit_deg_s2": [
+        260.0,
+        240.0,
+        260.0,
+        450.0,
+        450.0,
+        520.0
+      ],
+      "tool": {
+        "name": "tLaserHead",
+        "tcp_pos_mm": [
+          120.0,
+          0.0,
+          260.0
+        ],
+        "tcp_quat_wxyz": [
+          0.9238795325,
+          0.0,
+          0.3826834324,
+          0.0
+        ],
+        "mass_kg": 4.5,
+        "cog_mm": [
+          15.0,
+          0.0,
+          85.0
+        ],
+        "standoff_mm": 140.0,
+        "collision_capsules": [
+          {
+            "p0_mm": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "p1_mm": [
+              0.0,
+              0.0,
+              120.0
+            ],
+            "radius_mm": 48.0,
+            "name": "laser_body"
+          },
+          {
+            "p0_mm": [
+              0.0,
+              0.0,
+              120.0
+            ],
+            "p1_mm": [
+              21.0,
+              0.0,
+              161.0
+            ],
+            "radius_mm": 26.0,
+            "name": "laser_nozzle_cone"
+          }
+        ]
+      }
+    }
+  },
+  "process": {
+    "weld_speed_mm_s": 120.0,
+    "max_gravity_dev_deg": 10.0,
+    "min_q5_deg": 5.0,
+    "tip_exclusion_radius_mm": 12.0,
+    "zone_radius_mm": 0.4,
+    "max_work_angle_deg": 20.0,
+    "max_travel_angle_deg": 15.0
+  },
+  "acc_set_pct": [
+    60,
+    60
+  ],
+  "world_zones": {
+    "mode": "temporary_runtime",
+    "shape": "box_outside_lim_sup",
+    "world_bounds_mm": {
+      "x": [
+        -1600.0,
+        1600.0
+      ],
+      "y": [
+        -1800.0,
+        1800.0
+      ],
+      "z": [
+        0.0,
+        2200.0
+      ]
+    },
+    "T_ROB1_base_bounds_mm": {
+      "low": [
+        -950.0,
+        -1600.0,
+        0.0
+      ],
+      "high": [
+        2650.0,
+        1600.0,
+        2200.0
+      ]
+    },
+    "T_ROB2_base_bounds_mm": {
+      "low": [
+        -950.0,
+        -1600.0,
+        0.0
+      ],
+      "high": [
+        2650.0,
+        1600.0,
+        2200.0
+      ]
+    },
+    "power_on_note": "Runtime modules activate wztemporary via WZLimSup \\Temp in main() with bWZActive/WZFree guards for repeat VC runs. For permanent production interlocks, bind a wzstationary / WZLimSup \\Stat routine to the OmniCore POWER_ON event."
+  },
+  "wobj_part_rob1": {
+    "ufprog": false,
+    "ufmec": "ROB_1",
+    "frame_note": "Attached to ROB_1 flange (tool0); identity uframe/oframe."
+  },
+  "grasp_transform_4x4": [
+    [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0,
+      304.0
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "part_names": [
+    "main_pipe",
+    "branch_pipe"
+  ],
+  "meshes": {
+    "main_pipe": "meshes/main_pipe.stl",
+    "branch_pipe": "meshes/branch_pipe.stl"
+  },
+  "rapid_modules": {
+    "T_ROB1": "rapid/T_ROB1/Module1.mod",
+    "T_ROB2": "rapid/T_ROB2/Module1.mod"
+  },
+  "sync_count": 271,
+  "segment_manifest": [
+    {
+      "case_id": "case2_oblique_saddle45",
+      "seg_idx": 0,
+      "segment_type": "approach",
+      "seam_id": "seam_0",
+      "num_input_waypoints": 105,
+      "num_emitted_waypoints": 20,
+      "num_sync_moves": 19,
+      "duplicates_filtered": 0,
+      "lookahead_merged": 85,
+      "subdivisions_added": 0,
+      "max_decimation_chord_mm": 0.010160854622835565,
+      "max_decimation_joint_deg": 0.019438211103369157,
+      "min_seg_mm": 0.7251068539723595,
+      "max_seg_mm": 7.766017991142088,
+      "zone_radius_mm": 0.253,
+      "planned_time_s": 0.42175178607384056,
+      "emitted_time_s": 0.4217,
+      "first_sync_id": 10,
+      "last_sync_id": 28,
+      "timing_mode": "time_t",
+      "wobj_mode": "coordinated_moving"
+    },
+    {
+      "case_id": "case2_oblique_saddle45",
+      "seg_idx": 1,
+      "segment_type": "weld",
+      "seam_id": "seam_0",
+      "num_input_waypoints": 180,
+      "num_emitted_waypoints": 161,
+      "num_sync_moves": 160,
+      "duplicates_filtered": 0,
+      "lookahead_merged": 0,
+      "subdivisions_added": 0,
+      "max_decimation_chord_mm": 0.0,
+      "max_decimation_joint_deg": 0.0,
+      "min_seg_mm": 2.398500503277365,
+      "max_seg_mm": 5.077690943119973,
+      "zone_radius_mm": 0.4,
+      "planned_time_s": 5.658333114753803,
+      "emitted_time_s": 5.6591,
+      "first_sync_id": 29,
+      "last_sync_id": 188,
+      "timing_mode": "time_t",
+      "wobj_mode": "coordinated_moving"
+    },
+    {
+      "case_id": "case2_oblique_saddle45",
+      "seg_idx": 2,
+      "segment_type": "retract",
+      "seam_id": "seam_0",
+      "num_input_waypoints": 105,
+      "num_emitted_waypoints": 20,
+      "num_sync_moves": 19,
+      "duplicates_filtered": 0,
+      "lookahead_merged": 85,
+      "subdivisions_added": 0,
+      "max_decimation_chord_mm": 0.010174006020870176,
+      "max_decimation_joint_deg": 0.019438211103369157,
+      "min_seg_mm": 0.7251068539723715,
+      "max_seg_mm": 7.714428347312372,
+      "zone_radius_mm": 0.253,
+      "planned_time_s": 0.42175178607384056,
+      "emitted_time_s": 0.4217,
+      "first_sync_id": 189,
+      "last_sync_id": 207,
+      "timing_mode": "time_t",
+      "wobj_mode": "coordinated_moving"
+    },
+    {
+      "case_id": "case2_oblique_saddle45",
+      "seg_idx": 3,
+      "segment_type": "unwind",
+      "seam_id": "seam_0",
+      "num_input_waypoints": 241,
+      "num_emitted_waypoints": 74,
+      "num_sync_moves": 73,
+      "duplicates_filtered": 0,
+      "lookahead_merged": 167,
+      "subdivisions_added": 0,
+      "max_decimation_chord_mm": 0.6289905442430865,
+      "max_decimation_joint_deg": 0.07557306672731484,
+      "min_seg_mm": 5.341630348261363,
+      "max_seg_mm": 32.017756740667394,
+      "zone_radius_mm": 0.4,
+      "planned_time_s": 1.8973666436358914,
+      "emitted_time_s": 1.8969,
+      "first_sync_id": 208,
+      "last_sync_id": 280,
+      "timing_mode": "time_t",
+      "wobj_mode": "coordinated_moving"
+    }
+  ]
+}
