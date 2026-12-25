@@ -310,3 +310,36 @@ def test_review_focus_3_swept_interpolation_catches_mid_segment_collision() -> N
     assert len(sampled_weld_pts) == 7
     assert rep_seam.is_collision is False
     assert rep_seam.min_clearance_mm > 0.0
+
+
+def test_own_pedestal_env_collision_detection() -> None:
+    cfg = load_cell_config()
+    chain = DualArmClosedChain(cfg)
+    asset = build_builtin_weldment("case1_ortho_saddle")
+    checker = DualArmCollisionChecker(cfg, chain, asset)
+
+    # Zero pose must remain clear of both arms' own base pedestals (Link 2 excluded at shoulder).
+    q0 = np.zeros(6, dtype=np.float64)
+    rep_zero = checker.check_state(q0, q0)
+    assert rep_zero.per_class_clearance_mm["env"] > 200.0
+
+    # Fold ROB_1's moving weldment backward into pedestal_rob1 -> env collision.
+    q1_fold = np.deg2rad([0.0, -40.0, 55.0, 0.0, 100.0, 0.0])
+    q2_park = np.deg2rad([170.0, -35.0, -20.0, 0.0, -30.0, 0.0])
+    rep_w_ped1 = checker.check_state(q1_fold, q2_park)
+    assert rep_w_ped1.is_collision is True
+    assert rep_w_ped1.per_class_clearance_mm["env"] < 0.0
+    assert rep_w_ped1.pair_name == "env:weldment:pedestal_rob1"
+    pa, pb = rep_w_ped1.closest_pts_world
+    assert np.all(np.isfinite(pa)) and np.all(np.isfinite(pb))
+
+    # Fold ROB_2's distal laser head backward into pedestal_rob2 -> env collision.
+    q1_park = np.deg2rad([170.0, -35.0, -20.0, 0.0, -30.0, 0.0])
+    q2_fold = np.deg2rad([0.0, -80.0, 65.0, 0.0, 100.0, 0.0])
+    rep_t_ped2 = checker.check_state(q1_park, q2_fold)
+    assert rep_t_ped2.is_collision is True
+    assert rep_t_ped2.per_class_clearance_mm["env"] < 0.0
+    assert rep_t_ped2.pair_name == "env:rob2_laser_nozzle_cone:pedestal_rob2"
+    ta, tb = rep_t_ped2.closest_pts_world
+    assert np.all(np.isfinite(ta)) and np.all(np.isfinite(tb))
+

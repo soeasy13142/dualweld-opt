@@ -244,26 +244,24 @@ class DualArmCollisionChecker:
                 if d < best_dist:
                     best_dist, best_pair, best_pa, best_pb = d, pair, pa, pb
 
-        # Opposite robot base pedestal cylinders.
-        d_mat_1, pa_1, pb_1 = capsule_capsule_closest_batch(rob1_active, [self._pedestal_rob2])
-        if d_mat_1.size > 0:
-            idx1 = int(np.argmin(d_mat_1[:, 0]))
-            d1 = float(d_mat_1[idx1, 0])
-            if d1 < best_dist:
-                best_dist = d1
-                best_pair = f"env:{rob1_active[idx1].name}:{self._pedestal_rob2.name}"
-                best_pa = pa_1[idx1, 0]
-                best_pb = pb_1[idx1, 0]
-
-        d_mat_2, pa_2, pb_2 = capsule_capsule_closest_batch(rob2_active, [self._pedestal_rob1])
-        if d_mat_2.size > 0:
-            idx2 = int(np.argmin(d_mat_2[:, 0]))
-            d2 = float(d_mat_2[idx2, 0])
-            if d2 < best_dist:
-                best_dist = d2
-                best_pair = f"env:{rob2_active[idx2].name}:{self._pedestal_rob1.name}"
-                best_pa = pa_2[idx2, 0]
-                best_pb = pb_2[idx2, 0]
+        # Opposite robot pedestals against all active links/tools, plus each robot's own pedestal
+        # against distal links (Links 3-6) and tools (excluding Link 2 attached at the shoulder).
+        pedestal_checks = (
+            (rob1_active, self._pedestal_rob2),
+            (rob2_active, self._pedestal_rob1),
+            (rob1_links[2:] + gripper_caps, self._pedestal_rob1),
+            (rob2_links[2:] + laser_caps, self._pedestal_rob2),
+        )
+        for group, pedestal in pedestal_checks:
+            d_mat, pa_mat, pb_mat = capsule_capsule_closest_batch(group, [pedestal])
+            if d_mat.size > 0:
+                idx = int(np.argmin(d_mat[:, 0]))
+                d_val = float(d_mat[idx, 0])
+                if d_val < best_dist:
+                    best_dist = d_val
+                    best_pair = f"env:{group[idx].name}:{pedestal.name}"
+                    best_pa = pa_mat[idx, 0]
+                    best_pb = pb_mat[idx, 0]
 
         # Moving weldment vertices vs floor and safety fence planes.
         rot_wp = t_world_part[:3, :3]
@@ -276,21 +274,22 @@ class DualArmCollisionChecker:
             if d < best_dist:
                 best_dist, best_pair, best_pa, best_pb = d, pair, pa, pb
 
-        # Moving weldment vs ROB_2's stationary base pedestal (transformed into part-local frame).
-        ped2_p0_loc = _transform_point(t_part_world, self._pedestal_rob2.p0)
-        ped2_p1_loc = _transform_point(t_part_world, self._pedestal_rob2.p1)
-        d_wp, pt_ped_loc, pt_mesh_loc = capsule_cached_mesh_closest(
-            ped2_p0_loc,
-            ped2_p1_loc,
-            self._pedestal_rob2.radius_mm,
-            self._mesh_cache,
-            upper_bound_mm=best_dist,
-        )
-        if d_wp < best_dist:
-            best_dist = d_wp
-            best_pair = f"env:weldment:{self._pedestal_rob2.name}"
-            best_pa = _transform_point(t_world_part, pt_mesh_loc)
-            best_pb = _transform_point(t_world_part, pt_ped_loc)
+        # Moving weldment vs both stationary base pedestals (transformed into part-local frame).
+        for pedestal in (self._pedestal_rob2, self._pedestal_rob1):
+            ped_p0_loc = _transform_point(t_part_world, pedestal.p0)
+            ped_p1_loc = _transform_point(t_part_world, pedestal.p1)
+            d_wp, pt_ped_loc, pt_mesh_loc = capsule_cached_mesh_closest(
+                ped_p0_loc,
+                ped_p1_loc,
+                pedestal.radius_mm,
+                self._mesh_cache,
+                upper_bound_mm=best_dist,
+            )
+            if d_wp < best_dist:
+                best_dist = d_wp
+                best_pair = f"env:weldment:{pedestal.name}"
+                best_pa = _transform_point(t_world_part, pt_mesh_loc)
+                best_pb = _transform_point(t_world_part, pt_ped_loc)
 
         return best_dist, best_pair, best_pa, best_pb
 
