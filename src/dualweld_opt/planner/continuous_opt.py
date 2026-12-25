@@ -34,7 +34,7 @@ class ContinuousOptConfig:
 
     num_ctrl_pts: int = 16
     num_eval_pts: int = 180
-    max_iter: int = 55
+    max_iter: int = 120
     opt_eval_pts: int = 60
     collision_subsample: int = 12
     # Safety gates & soft margins
@@ -340,6 +340,7 @@ def _evaluate_dense_trajectory(
         or len(q5_signs1) > 1
         or len(q5_signs2) > 1
         or min_abs_q5 < opt_cfg.min_q5_deg - 1e-3
+        or min_sigma < opt_cfg.min_sigma
         or max_pos_err >= 0.05
         or max_ori_err >= 0.05
     ):
@@ -413,15 +414,42 @@ def _evaluate_dense_trajectory(
         rms_jerk_rad_s3=rms_jerk,
         feasible=feasible,
     )
-    # Collect true tight/colliding station parameters directly when swept clearance is tight.
+    # Collect all tight/colliding station parameters (plus mid-segment dips) when clearance is tight.
     hotspots: list[float] = []
     if sweep_rep.min_clearance_mm < opt_cfg.clearance_safe_margin_mm:
-        for k in range(0, m, max(1, m // 48)):
+        best_found_clear = math.inf
+        for k in range(m):
             rep_k = checker.check_state(q1_all[k], q2_all[k], active_weld_pt_part=seam_pts[k])
+            if rep_k.min_clearance_mm < best_found_clear:
+                best_found_clear = rep_k.min_clearance_mm
             if rep_k.min_clearance_mm < opt_cfg.clearance_safe_margin_mm:
                 hotspots.append(float(s_eval[k]))
-        if not hotspots:
-            hotspots.append(float(s_eval[0]))
+        if sweep_rep.min_clearance_mm < best_found_clear - 1e-6:
+            for k in range(m - 1):
+                q_mid = 0.5 * (q_eval[k] + q_eval[k + 1])
+                pt_mid = 0.5 * (seam_pts[k] + seam_pts[k + 1])
+                rep_mid = checker.check_state(q_mid[:6], q_mid[6:], active_weld_pt_part=pt_mid)
+                if rep_mid.min_clearance_mm < best_found_clear:
+                    best_found_clear = rep_mid.min_clearance_mm
+                if rep_mid.min_clearance_mm < opt_cfg.clearance_safe_margin_mm:
+                    hotspots.append(0.5 * (float(s_eval[k]) + float(s_eval[k + 1])))
+        if not hotspots or (
+            sweep_rep.min_clearance_mm < opt_cfg.min_clearance_mm
+            and best_found_clear >= opt_cfg.min_clearance_mm
+        ):
+            worst_s = float(s_eval[0])
+            worst_seg_clear = math.inf
+            for k in range(m - 1):
+                seg_rep = checker.verify_trajectory_clearance(
+                    q_eval[k : k + 2],
+                    active_weld_pts_part=seam_pts[k : k + 2],
+                    max_joint_step_deg=opt_cfg.sweep_max_joint_step_deg,
+                    max_seam_step_mm=opt_cfg.sweep_max_seam_step_mm,
+                )
+                if seg_rep.min_clearance_mm < worst_seg_clear:
+                    worst_seg_clear = seg_rep.min_clearance_mm
+                    worst_s = 0.5 * (float(s_eval[k]) + float(s_eval[k + 1]))
+            hotspots.append(worst_s)
     return traj, np.asarray(hotspots, dtype=np.float64)
 
 
@@ -528,7 +556,6 @@ def _run_lbfgs_pass(
         t_fl1_list: list[np.ndarray] = []
         t_tcp2_list: list[np.ndarray] = []
         dq_dr_list: list[np.ndarray] = []
-        penalty = 0.0
         df_dq = np.zeros((m_opt, 12), dtype=np.float64)
         df_dr = np.zeros((m_opt, 9), dtype=np.float64)
 
@@ -537,15 +564,13 @@ def _run_lbfgs_pass(
             t_fl1_list.append(t_fl1)
             t_tcp2_list.append(t_tcp2)
             q1, ok1, _ = fast_ik1.solve_branch(
-                t_fl1, dp_result.branch1_id, ref_q=q_refs_opt[k, :6], require_continuous_unwrap=False
+                t_fl1, dp_result.branch1_id, ref_q=q_refs_opt[k, :6], require_continuous_unwrap=True
             )
             q2, ok2, _ = fast_ik2.solve_branch(
-                t_tcp2, dp_result.branch2_id, ref_q=q_refs_opt[k, 6:], require_continuous_unwrap=False
+                t_tcp2, dp_result.branch2_id, ref_q=q_refs_opt[k, 6:], require_continuous_unwrap=True
             )
             if q1 is None or q2 is None:
                 return 1e8, np.zeros_like(x_flat)
-            if not ok1 or not ok2:
-                penalty += 2e3
             q_k = np.concatenate([q1, q2])
             q_mat[k] = q_k
             dq_dr_list.append(_analytic_dq_dr(closed_chain, r_mat[k], q1, q2, t_fl1, t_tcp2))
@@ -653,10 +678,10 @@ def _run_lbfgs_pass(
                         samples_opt[idx_k], grasp_tf, r_p
                     )
                     q1_p, ok1_p, _ = fast_ik1.solve_branch(
-                        tf1_p, dp_result.branch1_id, ref_q=q_k[:6], require_continuous_unwrap=False
+                        tf1_p, dp_result.branch1_id, ref_q=q_k[:6], require_continuous_unwrap=True
                     )
                     q2_p, ok2_p, _ = fast_ik2.solve_branch(
-                        ttcp2_p, dp_result.branch2_id, ref_q=q_k[6:], require_continuous_unwrap=False
+                        ttcp2_p, dp_result.branch2_id, ref_q=q_k[6:], require_continuous_unwrap=True
                     )
                     if q1_p is None or q2_p is None or not ok1_p or not ok2_p:
                         continue
@@ -668,7 +693,7 @@ def _run_lbfgs_pass(
         for k in range(m_opt):
             df_dr[k] += dq_dr_list[k].T @ df_dq[k]
         grad_ctrl = (b_opt.T @ df_dr) * scale
-        total_loss = loss_smooth + loss_lim + loss_q5 + loss_sig + loss_grav + loss_tilt + loss_anc + loss_col + penalty
+        total_loss = loss_smooth + loss_lim + loss_q5 + loss_sig + loss_grav + loss_tilt + loss_anc + loss_col
         return float(total_loss), grad_ctrl.ravel()
 
     x0 = (c0_clipped / scale).ravel()
@@ -763,8 +788,8 @@ def refine_trajectory_continuous(
         opt_cfg,
     )
 
-    # Automatic single-pass collision barrier escalation when swept clearance is tight or negative.
-    if traj.min_clearance_mm < opt_cfg.min_clearance_mm or not traj.feasible:
+    # Automatic single-pass collision barrier escalation only when clearance itself is violated.
+    if traj.min_clearance_mm < opt_cfg.min_clearance_mm:
         # Warm-start escalation from the tighter of c_opt and Stage I c0 so collisions unwind rapidly.
         c_esc_start = c0 if traj.min_clearance_mm <= 0.0 else c_opt
         c_esc = _run_lbfgs_pass(

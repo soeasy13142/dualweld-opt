@@ -312,3 +312,213 @@ def test_planner_handles_all_builtin_weldments_and_open_seam() -> None:
     assert traj_open.max_pos_err_mm < 0.05
     assert traj_open.max_ori_err_deg < 0.05
     assert traj_open.max_gravity_dev_deg <= cfg.process.max_gravity_dev_deg + 1e-6
+
+
+@pytest.fixture(scope="module")
+def _case1_dp_fixture():
+    cfg, chain, asset, seam, checker = _load_case("case1_ortho_saddle")
+    dp_res = solve_global_dp(seam, asset.grasp_transform, chain, checker, config=DPPlannerConfig())
+    assert dp_res.feasible is True
+    return cfg, chain, asset, seam, checker, dp_res
+
+
+def test_continuous_opt_max_iter_default_and_continuous_unwrap_no_wrap(
+    _case1_dp_fixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dualweld_opt.planner import continuous_opt
+    from dualweld_opt.planner.global_dp import FastRobotIK
+
+    assert ContinuousOptConfig().max_iter == 120
+
+    _, chain, asset, seam, checker, dp_res = _case1_dp_fixture
+    ik1 = FastRobotIK(chain.rob1, chain._flange1_tool)
+    # Near ROB_1 J6 +400 deg limit: target +402 deg must stay unwrapped (+402 deg, ok=False), not wrap to +42 deg.
+    q_ref = np.array([0.0, 0.0, 0.0, 0.0, math.radians(30.0), math.radians(399.0)], dtype=np.float64)
+    q_target = q_ref.copy()
+    q_target[5] = math.radians(402.0)
+    t_over = chain.rob1.fk_flange(q_target)
+    branch_over = chain.rob1.compute_confdata(q_target, 0).cfx
+    q_unwrap, ok_unwrap, _ = ik1.solve_branch(
+        t_over, branch_over, ref_q=q_ref, require_continuous_unwrap=True
+    )
+    assert q_unwrap is not None
+    assert ok_unwrap is False
+    assert math.degrees(float(q_unwrap[5])) == pytest.approx(402.0, abs=1e-3)
+
+    # Confirm both main IK and collision FD probe loops in _run_lbfgs_pass pass require_continuous_unwrap=True,
+    # and gracefully skip unreachable (None) FD probes without throwing or corrupting the solution.
+    orig_solve = FastRobotIK.solve_branch
+    orig_check_state = checker.check_state
+    unwrap_flags: list[bool] = []
+    fd_state = {"seen_check": False, "injected_none": False}
+
+    def _spy_check_state(*args, **kwargs):
+        fd_state["seen_check"] = True
+        return orig_check_state(*args, **kwargs)
+
+    def _spy_solve(self, target_tcp, branch_id, *, ref_q=None, require_continuous_unwrap=True):
+        unwrap_flags.append(bool(require_continuous_unwrap))
+        if fd_state["seen_check"] and not fd_state["injected_none"]:
+            fd_state["injected_none"] = True
+            return None, False, 0.0
+        return orig_solve(
+            self,
+            target_tcp,
+            branch_id,
+            ref_q=ref_q,
+            require_continuous_unwrap=require_continuous_unwrap,
+        )
+
+    monkeypatch.setattr(FastRobotIK, "solve_branch", _spy_solve)
+    monkeypatch.setattr(checker, "check_state", _spy_check_state)
+    # Huge clearance_safe_margin_mm forces the collision FD probe loop to execute on every sampled station.
+    opt_cfg = ContinuousOptConfig(
+        num_ctrl_pts=12,
+        num_eval_pts=60,
+        opt_eval_pts=16,
+        collision_subsample=4,
+        max_iter=2,
+        clearance_safe_margin_mm=500.0,
+    )
+    traj = refine_trajectory_continuous(seam, asset.grasp_transform, dp_res, chain, checker, config=opt_cfg)
+    assert len(unwrap_flags) > 40
+    assert all(unwrap_flags), f"Found require_continuous_unwrap=False call inside L-BFGS-B: {unwrap_flags.count(False)}"
+    assert fd_state["injected_none"] is True
+    assert np.all(np.isfinite(traj.q_traj_rad))
+
+
+def test_continuous_opt_enforces_min_sigma_without_collision_escalation(
+    _case1_dp_fixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dualweld_opt.planner import continuous_opt
+
+    _, chain, asset, seam, checker, dp_res = _case1_dp_fixture
+    calls: list[float] = []
+    orig_pass = continuous_opt._run_lbfgs_pass
+
+    def _spy_pass(*args, **kwargs):
+        calls.append(float(kwargs["w_collision"]))
+        return orig_pass(*args, **kwargs)
+
+    monkeypatch.setattr(continuous_opt, "_run_lbfgs_pass", _spy_pass)
+    opt_cfg = ContinuousOptConfig(
+        num_ctrl_pts=12,
+        num_eval_pts=60,
+        opt_eval_pts=16,
+        max_iter=2,
+        min_sigma=0.95,
+    )
+    traj = refine_trajectory_continuous(seam, asset.grasp_transform, dp_res, chain, checker, config=opt_cfg)
+    assert traj.min_sigma < 0.95
+    assert traj.min_clearance_mm >= opt_cfg.min_clearance_mm
+    assert traj.feasible is False
+    # Non-clearance infeasibility must NOT trigger 25x collision escalation.
+    assert len(calls) == 1
+
+
+def test_hotspot_scan_checks_all_stations_and_mid_segment_dip(_case1_dp_fixture) -> None:
+    from dualweld_opt.models import CollisionReport
+    from dualweld_opt.planner.continuous_opt import _evaluate_dense_trajectory, _fit_initial_ctrl_pts
+    from dualweld_opt.planner.global_dp import ContinuousSeam, FastRobotIK
+
+    _, chain, asset, seam, checker, dp_res = _case1_dp_fixture
+    c_seam = ContinuousSeam(seam, start_index=dp_res.start_index)
+    ik1 = FastRobotIK(chain.rob1, chain._flange1_tool)
+    ik2 = FastRobotIK(chain.rob2, chain.cfg.laser_head)
+    opt_cfg = ContinuousOptConfig(num_ctrl_pts=16, num_eval_pts=60, clearance_safe_margin_mm=22.0)
+
+    r_dp_per = dp_res.r_traj.copy()
+    lin_w = np.zeros(2, dtype=np.float64)
+    if seam.closed:
+        lin_w[0] = round(float(dp_res.r_traj[-1, 3] - dp_res.r_traj[0, 3]) / (2.0 * math.pi)) * 2.0 * math.pi
+        lin_w[1] = round(float(dp_res.r_traj[-1, 4] - dp_res.r_traj[0, 4]) / (2.0 * math.pi)) * 2.0 * math.pi
+        r_dp_per[:, 3] -= lin_w[0] * dp_res.s_grid
+        r_dp_per[:, 4] -= lin_w[1] * dp_res.s_grid
+    c0 = _fit_initial_ctrl_pts(dp_res.s_grid, r_dp_per, opt_cfg.num_ctrl_pts, closed=seam.closed)
+    s_eval = np.linspace(0.0, 1.0, opt_cfg.num_eval_pts, endpoint=True)
+
+    def _fake_report(clear_mm: float) -> CollisionReport:
+        return CollisionReport(
+            is_collision=clear_mm <= 0.0,
+            min_clearance_mm=clear_mm,
+            pair_name="fake",
+            closest_pts_world=(np.zeros(3), np.zeros(3)),
+            per_class_clearance_mm={
+                "arm_arm": clear_mm,
+                "torch_part": clear_mm,
+                "arm2_part": clear_mm,
+                "env": clear_mm,
+            },
+        )
+
+    # Case A: narrow dip at a single station skipped by stride m // 48 (for m=60, stride=1; use m=180, k=5).
+    opt_cfg_a = ContinuousOptConfig(num_ctrl_pts=16, num_eval_pts=180, clearance_safe_margin_mm=22.0)
+    s_eval_a = np.linspace(0.0, 1.0, opt_cfg_a.num_eval_pts, endpoint=True)
+    target_k = 5  # 5 % (180 // 48) == 5 % 3 != 0
+
+    class _StationDipChecker:
+        def __init__(self) -> None:
+            self.call_idx = 0
+
+        def verify_trajectory_clearance(self, q_traj, active_weld_pts_part=None, **kwargs):
+            return _fake_report(5.0)
+
+        def check_state(self, q1, q2, *, active_weld_pt_part=None):
+            idx = self.call_idx
+            self.call_idx += 1
+            return _fake_report(5.0 if idx == target_k else 50.0)
+
+    _, hs_a = _evaluate_dense_trajectory(
+        c_seam, asset.grasp_transform, chain, _StationDipChecker(), ik1, ik2, dp_res, c0, lin_w, opt_cfg_a
+    )
+    assert any(math.isclose(float(s), float(s_eval_a[target_k]), abs_tol=1e-9) for s in hs_a)
+
+    # Case B: all discrete stations clear (50 mm), but segment midpoint k=7 dips to 5 mm.
+    seg_k = 7
+
+    class _MidpointDipChecker:
+        def __init__(self) -> None:
+            self.call_idx = 0
+
+        def verify_trajectory_clearance(self, q_traj, active_weld_pts_part=None, **kwargs):
+            return _fake_report(5.0)
+
+        def check_state(self, q1, q2, *, active_weld_pt_part=None):
+            idx = self.call_idx
+            self.call_idx += 1
+            # First m calls are dense stations; next m-1 calls are midpoints.
+            if idx == opt_cfg.num_eval_pts + seg_k:
+                return _fake_report(5.0)
+            return _fake_report(50.0)
+
+    _, hs_b = _evaluate_dense_trajectory(
+        c_seam, asset.grasp_transform, chain, _MidpointDipChecker(), ik1, ik2, dp_res, c0, lin_w, opt_cfg
+    )
+    mid_s_b = 0.5 * (float(s_eval[seg_k]) + float(s_eval[seg_k + 1]))
+    assert any(math.isclose(float(s), mid_s_b, abs_tol=1e-9) for s in hs_b)
+
+    # Case C: off-midpoint dip where all stations and midpoints report 50 mm; fallback isolates exact segment.
+    seg_c = 11
+
+    class _SubMidpointDipChecker:
+        def __init__(self) -> None:
+            self.sweep_idx = 0
+
+        def verify_trajectory_clearance(self, q_traj, active_weld_pts_part=None, **kwargs):
+            idx = self.sweep_idx
+            self.sweep_idx += 1
+            # Call 0 is the full trajectory; call 1+k is segment k.
+            if idx == 0 or idx == 1 + seg_c:
+                return _fake_report(5.0)
+            return _fake_report(50.0)
+
+        def check_state(self, q1, q2, *, active_weld_pt_part=None):
+            return _fake_report(50.0)
+
+    _, hs_c = _evaluate_dense_trajectory(
+        c_seam, asset.grasp_transform, chain, _SubMidpointDipChecker(), ik1, ik2, dp_res, c0, lin_w, opt_cfg
+    )
+    mid_s_c = 0.5 * (float(s_eval[seg_c]) + float(s_eval[seg_c + 1]))
+    assert any(math.isclose(float(s), mid_s_c, abs_tol=1e-9) for s in hs_c)
