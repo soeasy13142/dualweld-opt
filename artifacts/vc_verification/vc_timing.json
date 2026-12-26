@@ -1,0 +1,35 @@
+{
+  "case1_ortho_saddle": {
+    "seg_0_approach": 0.588,
+    "seg_1_weld": 6.356,
+    "seg_2_retract": 0.588,
+    "seg_3_unwind": 2.176,
+    "total_s": 9.708
+  },
+  "case2_oblique_saddle45": {
+    "seg_0_approach": 0.62,
+    "seg_1_weld": 6.092,
+    "seg_2_retract": 0.624,
+    "seg_3_unwind": 2.304,
+    "total_s": 9.64
+  },
+  "case3_curved_manifold": {
+    "seg_0_approach": 0.62,
+    "seg_1_weld": 10.908,
+    "seg_2_retract": 0.62,
+    "seg_3_unwind": 2.232,
+    "total_s": 14.38
+  },
+  "case4_ribbed_frame_multi": {
+    "seg_0_approach": 0.528,
+    "seg_1_weld": 6.456,
+    "seg_2_retract": 0.532,
+    "seg_3_unwind": 2.104,
+    "seg_4_transition": 2.412,
+    "seg_5_approach": 0.728,
+    "seg_6_weld": 8.456,
+    "seg_7_retract": 0.728,
+    "seg_8_unwind": 3.1,
+    "total_s": 25.044
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "controller": "Controller1",
+  "robotware_version": "8.3.0.1",
+  "task_frame_convention": "ROB_2_base_frame",
+  "t_world_task_pos_mm": [
+    0.0,
+    850.0,
+    0.0
+  ],
+  "t_world_task_rz_deg": -90.0,
+  "tolerances": {
+    "pos_mm": 0.05,
+    "ori_deg": 0.01
+  },
+  "robots": {
+    "rob1": {
+      "model": "IRB_2600_20_165",
+      "num_points": 20,
+      "max_pos_err_mm": 0.01748,
+      "mean_pos_err_mm": 0.01073,
+      "max_ori_err_deg": 0.00122,
+      "mean_ori_err_deg": 0.00084,
+      "passed": true
+    },
+    "rob2": {
+      "model": "IRB_1600_10_145",
+      "num_points": 20,
+      "max_pos_err_mm": 0.01699,
+      "mean_pos_err_mm": 0.00709,
+      "max_ori_err_deg": 0.0016,
+      "mean_ori_err_deg": 0.0008,
+      "passed": true
+    }
+  },
+  "dyn_probe": {
+    "rob1": {
+      "J1": {
+        "time_s": 0.504,
+        "a_eff_tri_deg_s2": 236.2,
+        "cfg_acc_limit_deg_s2": 180.0
+      },
+      "J2": {
+        "time_s": 0.608,
+        "a_eff_tri_deg_s2": 162.3,
+        "cfg_acc_limit_deg_s2": 160.0
+      },
+      "J3": {
+        "time_s": 0.512,
+        "a_eff_tri_deg_s2": 228.9,
+        "cfg_acc_limit_deg_s2": 180.0
+      },
+      "J4": {
+        "time_s": 0.22,
+        "a_eff_tri_deg_s2": 1239.7,
+        "cfg_acc_limit_deg_s2": 320.0
+      },
+      "J5": {
+        "time_s": 0.244,
+        "a_eff_tri_deg_s2": 1007.8,
+        "cfg_acc_limit_deg_s2": 320.0
+      },
+      "J6": {
+        "time_s": 0.176,
+        "a_eff_tri_deg_s2": 1937.0,
+        "cfg_acc_limit_deg_s2": 400.0
+      }
+    },
+    "rob2": {
+      "J1": {
+        "time_s": 0.264,
+        "a_eff_tri_deg_s2": 860.9,
+        "cfg_acc_limit_deg_s2": 260.0
+      },
+      "J2": {
+        "time_s": 0.4,
+        "a_eff_tri_deg_s2": 375.0,
+        "cfg_acc_limit_deg_s2": 240.0
+      },
+      "J3": {
+        "time_s": 0.324,
+        "a_eff_tri_deg_s2": 571.6,
+        "cfg_acc_limit_deg_s2": 260.0
+      },
+      "J4": {
+        "time_s": 0.176,
+        "a_eff_tri_deg_s2": 1937.0,
+        "cfg_acc_limit_deg_s2": 450.0
+      },
+      "J5": {
+        "time_s": 0.204,
+        "a_eff_tri_deg_s2": 1441.8,
+        "cfg_acc_limit_deg_s2": 450.0
+      },
+      "J6": {
+        "time_s": 0.164,
+        "a_eff_tri_deg_s2": 2230.8,
+        "cfg_acc_limit_deg_s2": 520.0
+      }
+    }
+  }
+}

@@ -24,7 +24,7 @@ from dualweld_opt.geometry import (
 )
 from dualweld_opt.geometry.weldments import _make_grasp_transform
 from dualweld_opt.kinematics import DualArmClosedChain
-from dualweld_opt.models import CellConfig, SeamCurve
+from dualweld_opt.models import BasePose, CellConfig, SeamCurve
 from dualweld_opt.planner import VALID_METHODS, plan_weldment_full_cycle
 from dualweld_opt.rapid import (
     VALID_TIMING_MODES,
@@ -38,6 +38,18 @@ from dualweld_opt.rapid import (
 )
 from dualweld_opt.toppra import solve_full_cycle_toppra
 from dualweld_opt.viz import export_interactive_3d_html, generate_paper_figures
+
+
+def _resolve_task_frame(task_frame_choice: str, cfg: CellConfig) -> BasePose | None:
+    if task_frame_choice == "auto_base":
+        return None
+    if task_frame_choice == "rob1_base":
+        return cfg.base1
+    if task_frame_choice == "rob2_base":
+        return cfg.base2
+    if task_frame_choice == "world":
+        return BasePose(pos_mm=(0.0, 0.0, 0.0), rz_deg=0.0)
+    raise ValueError(f"Unsupported task_frame choice: {task_frame_choice!r}")
 
 
 def _load_effective_config(config_path: Path | None, speed_mm_s: float | None) -> CellConfig:
@@ -99,6 +111,8 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         case_id=asset.case_id,
         timing_mode=args.timing_mode,
         wobj_mode=args.wobj_mode,
+        enable_world_zones=not args.no_wz,
+        task_frame=_resolve_task_frame(args.task_frame, cfg),
     )
     manifest_path = export_station_manifest(asset, cfg, out_dir, rapid_bundle=rapid_bundle)
 
@@ -191,6 +205,7 @@ def _cmd_export_rs(args: argparse.Namespace) -> int:
     checker = DualArmCollisionChecker(cfg, chain, asset)
     segments = plan_weldment_full_cycle(asset, seams, chain, checker, method="ours", seed=42)
     topp_results = solve_full_cycle_toppra(segments, cfg)
+    tf_choice = _resolve_task_frame(args.task_frame, cfg)
     single_bundle = compile_multimove_rapid(
         segments,
         topp_results,
@@ -198,6 +213,8 @@ def _cmd_export_rs(args: argparse.Namespace) -> int:
         case_id=asset.case_id,
         timing_mode=args.timing_mode,
         wobj_mode=args.wobj_mode,
+        enable_world_zones=not args.no_wz,
+        task_frame=tf_choice,
     )
     manifest_path = export_station_manifest(asset, cfg, out_dir, rapid_bundle=single_bundle)
 
@@ -227,6 +244,8 @@ def _cmd_export_rs(args: argparse.Namespace) -> int:
             cfg,
             timing_mode=args.timing_mode,
             wobj_mode=args.wobj_mode,
+            enable_world_zones=not args.no_wz,
+            task_frame=tf_choice,
         )
         batch_dir = out_dir / "batch_timing"
         for task_name, mod_text in (("T_ROB1", batch_bundle.rob1_module), ("T_ROB2", batch_bundle.rob2_module)):
@@ -279,6 +298,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--speed", type=float, default=None, help="Nominal laser weld speed (mm/s)")
     p_plan.add_argument("--timing-mode", default="time_t", choices=sorted(VALID_TIMING_MODES))
     p_plan.add_argument("--wobj-mode", default="coordinated_moving", choices=sorted(VALID_WOBJ_MODES))
+    p_plan.add_argument("--no-wz", action="store_true", help="Omit WorldZones (for controllers without option 3108-1)")
+    p_plan.add_argument(
+        "--task-frame",
+        default="auto_base",
+        choices=["auto_base", "rob1_base", "rob2_base", "world"],
+        help="Shared MultiMove controller Task Frame (wobj0) convention",
+    )
     p_plan.add_argument("--config", type=Path, default=None, help="Optional cell YAML config path")
     p_plan.add_argument("--out", required=True, type=Path, help="Output directory")
     p_plan.set_defaults(func=_cmd_plan)
@@ -310,6 +336,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--batch", action="store_true", help="Also compile all 4 built-in cases into batch_timing/")
     p_exp.add_argument("--timing-mode", default="time_t", choices=sorted(VALID_TIMING_MODES))
     p_exp.add_argument("--wobj-mode", default="coordinated_moving", choices=sorted(VALID_WOBJ_MODES))
+    p_exp.add_argument("--no-wz", action="store_true", help="Omit WorldZones (for controllers without option 3108-1)")
+    p_exp.add_argument(
+        "--task-frame",
+        default="auto_base",
+        choices=["auto_base", "rob1_base", "rob2_base", "world"],
+        help="Shared MultiMove controller Task Frame (wobj0) convention",
+    )
     p_exp.add_argument("--config", type=Path, default=None, help="Optional cell YAML config path")
     p_exp.add_argument("--out", required=True, type=Path, help="Output directory")
     p_exp.set_defaults(func=_cmd_export_rs)

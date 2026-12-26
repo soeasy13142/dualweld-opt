@@ -22,6 +22,8 @@ htmlcov/
 .superpowers/
 
 # RobotStudio temporary/user files and virtual controller runtime dirs
+*.rsstn
+*.rsautosave
 *.rsuser
 *.rspag
 Virtual Controllers/

@@ -269,7 +269,7 @@ def _fmt_speeddata(name: str, v_tcp_mm_s: float, v_ori_deg_s: float = 180.0) -> 
 
 
 def compute_wz_bounds_in_base(base: BasePose) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
-    """Compute the axis-aligned cell safety box expressed in a robot's base frame (mm)."""
+    """Compute the axis-aligned cell safety box expressed in a frame (robot base or task frame, mm)."""
     bx, by, bz = DEFAULT_CELL_BOUNDS_WORLD_MM
     corners_world = np.array(
         [[x, y, z] for x in bx for y in by for z in bz],
@@ -886,13 +886,17 @@ def _emit_task_module(
     timing_mode: str,
     wobj_mode: str,
     total_sync_count: int,
+    enable_world_zones: bool = True,
+    task_frame: BasePose | None = None,
 ) -> str:
     task_name = "T_ROB1" if is_rob1 else "T_ROB2"
+    rob_tag = "rob1" if is_rob1 else "rob2"
     tool = cfg.gripper if is_rob1 else cfg.laser_head
     wobj_name = "wobj0" if (is_rob1 or wobj_mode == "world_sync") else "wobj_part_rob1"
-    base = cfg.base1 if is_rob1 else cfg.base2
-    wz_lo, wz_hi = compute_wz_bounds_in_base(base)
+    wz_ref_frame = task_frame if task_frame is not None else (cfg.base1 if is_rob1 else cfg.base2)
+    wz_lo, wz_hi = compute_wz_bounds_in_base(wz_ref_frame)
     acc_pct, ramp_pct = cfg.acc_set_pct
+    log_file = f"dualweld_timing_{rob_tag}.log"
 
     lines: list[str] = [
         "MODULE Module1",
@@ -933,17 +937,26 @@ def _emit_task_module(
             for prefix in ("sync_st", "sync_on", "sync_of", "sync_en"):
                 lines.append(f"    VAR syncident {prefix}_c{c_idx}_s{seg.seg_idx};")
 
+    lines.append("")
+    if enable_world_zones:
+        lines.extend(
+            [
+                "    ! Temporary WorldZones envelope interlock (active by default in main()).",
+                "    ! Optional: bind a wzstationary / WZLimSup \\Stat version to POWER_ON for permanent interlock.",
+                "    VAR wztemporary wz_shared;",
+                "    VAR shapedata vol_shared;",
+                "    VAR bool bWZActive := FALSE;",
+                f"    CONST pos pWzLow := [{_fmt_num(wz_lo[0], 1)},{_fmt_num(wz_lo[1], 1)},{_fmt_num(wz_lo[2], 1)}];",
+                f"    CONST pos pWzHigh := [{_fmt_num(wz_hi[0], 1)},{_fmt_num(wz_hi[1], 1)},{_fmt_num(wz_hi[2], 1)}];",
+            ]
+        )
+    else:
+        lines.append("    ! WorldZones disabled (--no-wz) for controllers using SafeMove without option 3108-1.")
     lines.extend(
         [
-            "",
-            "    ! Temporary WorldZones envelope interlock (active by default in main()).",
-            "    ! Optional: bind a wzstationary / WZLimSup \\Stat version to POWER_ON for permanent interlock.",
-            "    VAR wztemporary wz_shared;",
-            "    VAR shapedata vol_shared;",
-            "    VAR bool bWZActive := FALSE;",
             "    VAR bool bInSyncMove := FALSE;",
-            f"    CONST pos pWzLow := [{_fmt_num(wz_lo[0], 1)},{_fmt_num(wz_lo[1], 1)},{_fmt_num(wz_lo[2], 1)}];",
-            f"    CONST pos pWzHigh := [{_fmt_num(wz_hi[0], 1)},{_fmt_num(wz_hi[1], 1)},{_fmt_num(wz_hi[2], 1)}];",
+            "    VAR iodev fLog;",
+            "    VAR bool bLogOpen := FALSE;",
             "",
             "    VAR clock clkCase;",
             "    VAR clock clkSeg;",
@@ -958,10 +971,11 @@ def _emit_task_module(
     # Declarations: speeds, zones, metadata, entry jointtargets, and robtargets.
     target_counter = 1
     entry_counter = 1
-    seg_data_names: dict[tuple[int, int], tuple[str, str, str, list[str]]] = {}
+    seg_data_names: dict[tuple[int, int], tuple[str, str, str | None, list[str]]] = {}
 
     for c_idx, (_, _, segs) in enumerate(cases):
-        for seg in segs:
+        prev_q_end: np.ndarray | None = None
+        for seg_pos, seg in enumerate(segs):
             v_name = f"v_c{c_idx}_s{seg.seg_idx}"
             speed_val = seg.speed_r1_mm_s if is_rob1 else seg.speed_r2_mm_s
             lines.append(f"    {_fmt_speeddata(v_name, speed_val)}")
@@ -979,10 +993,16 @@ def _emit_task_module(
                 f'"{seg.segment_type}","{sanitize_tp_tag(seg.seam_id, 20)}",{_fmt_num(seg.emitted_time_s, 4)}];'
             )
 
-            j_name = f"j{'1' if is_rob1 else '2'}_{entry_counter:04d}"
-            entry_counter += 1
-            q0 = seg.q_kept[0, :6] if is_rob1 else seg.q_kept[0, 6:]
-            lines.append(f"    {_fmt_jointtarget(j_name, q0)}")
+            need_entry_move = seg_pos == 0 or prev_q_end is None or (
+                float(np.max(np.abs(np.rad2deg(seg.q_kept[0] - prev_q_end)))) > _DUP_JOINT_TOL_DEG
+            )
+            j_name: str | None = None
+            if need_entry_move:
+                j_name = f"j{'1' if is_rob1 else '2'}_{entry_counter:04d}"
+                entry_counter += 1
+                q0 = seg.q_kept[0, :6] if is_rob1 else seg.q_kept[0, 6:]
+                lines.append(f"    {_fmt_jointtarget(j_name, q0)}")
+            prev_q_end = seg.q_kept[-1]
 
             pt_names: list[str] = []
             prev_q: np.ndarray | None = None
@@ -1000,18 +1020,31 @@ def _emit_task_module(
     lines.extend(
         [
             "",
-            "    PROC SetupWorldZones()",
-            "        IF bWZActive THEN",
-            "            WZFree wz_shared;",
-            "            bWZActive := FALSE;",
+            "    PROC WriteLog(string sLine)",
+            "        TPWrite sLine;",
+            "        IF bLogOpen THEN",
+            "            Write fLog, sLine;",
             "        ENDIF",
-            "        WZBoxDef \\Outside, vol_shared, pWzLow, pWzHigh;",
-            "        WZLimSup \\Temp, wz_shared, vol_shared;",
-            "        bWZActive := TRUE;",
             "    ENDPROC",
             "",
         ]
     )
+
+    if enable_world_zones:
+        lines.extend(
+            [
+                "    PROC SetupWorldZones()",
+                "        IF bWZActive THEN",
+                "            WZFree wz_shared;",
+                "            bWZActive := FALSE;",
+                "        ENDIF",
+                "        WZBoxDef \\Outside, vol_shared, pWzLow, pWzHigh;",
+                "        WZLimSup \\Temp, wz_shared, vol_shared;",
+                "        bWZActive := TRUE;",
+                "    ENDPROC",
+                "",
+            ]
+        )
 
     if not is_rob1:
         lines.extend(
@@ -1048,7 +1081,8 @@ def _emit_task_module(
                 f"        ! Segment {seg.seg_idx}: {seg.segment_type} ({seg.seam_id}) "
                 f"min={_fmt_num(seg.min_seg_mm, 2)}mm z={_fmt_num(seg.zone_radius_mm, 3)}mm"
             )
-            lines.append(f"        MoveAbsJ {j_name}, {v_name}, fine, {tool.name}\\WObj:=wobj0;")
+            if j_name is not None:
+                lines.append(f"        MoveAbsJ {j_name}, v500, fine, {tool.name}\\WObj:=wobj0;")
             lines.append(f"        WaitSyncTask {s_st}, task_list;")
             if seg_pos == 0:
                 lines.append("        ClkReset clkCase;")
@@ -1081,7 +1115,7 @@ def _emit_task_module(
             lines.append("        nSegTime := ClkRead(clkSeg);")
             lines.append(f"        WaitSyncTask {s_en}, task_list;")
             lines.append(
-                f'        TPWrite "DUALWELD_TIMING|{tp_case}|{seg.seg_idx}|{seg.segment_type}|"'
+                f'        WriteLog "DUALWELD_TIMING|{tp_case}|{seg.seg_idx}|{seg.segment_type}|"'
                 " + ValToStr(Round(nSegTime\\Dec:=4));"
             )
 
@@ -1089,7 +1123,7 @@ def _emit_task_module(
             [
                 "        ClkStop clkCase;",
                 "        nCaseTime := ClkRead(clkCase);",
-                f'        TPWrite "DUALWELD_TIMING|{tp_case}|TOTAL|cycle|"'
+                f'        WriteLog "DUALWELD_TIMING|{tp_case}|TOTAL|cycle|"'
                 " + ValToStr(Round(nCaseTime\\Dec:=4));",
                 "        ConfL \\On;",
                 "        ConfJ \\On;",
@@ -1100,11 +1134,15 @@ def _emit_task_module(
             lines.append("        SetLaserPower FALSE;")
         lines.extend(
             [
-                f'        TPWrite "DUALWELD_ERR|{"ROB1" if is_rob1 else "ROB2"}|ERRNO=" + ValToStr(ERRNO);',
+                f'        WriteLog "DUALWELD_ERR|{"ROB1" if is_rob1 else "ROB2"}|ERRNO=" + ValToStr(ERRNO);',
                 "        StopMove;",
                 "        ClearPath;",
                 "        IF bInSyncMove THEN",
                 "            bInSyncMove := FALSE;",
+                "        ENDIF",
+                "        IF bLogOpen THEN",
+                "            Close fLog;",
+                "            bLogOpen := FALSE;",
                 "        ENDIF",
                 "        Stop \\AllMoveTasks;",
                 "    ENDPROC",
@@ -1112,20 +1150,28 @@ def _emit_task_module(
             ]
         )
 
-    lines.extend(
-        [
-            "    PROC main()",
-            "        SetupWorldZones;",
-            f"        AccSet {acc_pct}, {ramp_pct};",
-        ]
-    )
+    lines.append("    PROC main()")
+    lines.append(f'        Open "HOME:" \\File:="{log_file}", fLog \\Write;')
+    lines.append("        bLogOpen := TRUE;")
+    if enable_world_zones:
+        lines.append("        SetupWorldZones;")
+    lines.append(f"        AccSet {acc_pct}, {ramp_pct};")
     for _, proc_name, _ in cases:
         lines.append(f"        {proc_name};")
+    if enable_world_zones:
+        lines.extend(
+            [
+                "        IF bWZActive THEN",
+                "            WZFree wz_shared;",
+                "            bWZActive := FALSE;",
+                "        ENDIF",
+            ]
+        )
     lines.extend(
         [
-            "        IF bWZActive THEN",
-            "            WZFree wz_shared;",
-            "            bWZActive := FALSE;",
+            "        IF bLogOpen THEN",
+            "            Close fLog;",
+            "            bLogOpen := FALSE;",
             "        ENDIF",
             "    ERROR",
         ]
@@ -1135,6 +1181,11 @@ def _emit_task_module(
     lines.extend(
         [
             f'        TPWrite "DUALWELD_MAIN_ERR|{"ROB1" if is_rob1 else "ROB2"}|ERRNO=" + ValToStr(ERRNO);',
+            "        IF bLogOpen THEN",
+            f'            Write fLog, "DUALWELD_MAIN_ERR|{"ROB1" if is_rob1 else "ROB2"}|ERRNO=" + ValToStr(ERRNO);',
+            "            Close fLog;",
+            "            bLogOpen := FALSE;",
+            "        ENDIF",
             "        StopMove;",
             "        ClearPath;",
             "        IF bInSyncMove THEN",
@@ -1155,6 +1206,8 @@ def compile_batch_timing_rapid(
     *,
     timing_mode: str = "time_t",
     wobj_mode: str = "coordinated_moving",
+    enable_world_zones: bool = True,
+    task_frame: BasePose | None = None,
 ) -> RapidBundle:
     """Compile multiple cases into one synchronized dual-task MultiMove timing module pair."""
     if not case_bundles:
@@ -1165,8 +1218,13 @@ def compile_batch_timing_rapid(
         raise ValueError(f"Invalid wobj_mode {wobj_mode!r}; expected one of {sorted(VALID_WOBJ_MODES)}")
 
     chain = DualArmClosedChain(cfg)
-    t_b1_w = inv_tf(base_transform(cfg.base1))
-    t_b2_w = inv_tf(base_transform(cfg.base2))
+    if task_frame is not None:
+        t_task_w = inv_tf(base_transform(task_frame))
+        t_b1_w = t_task_w
+        t_b2_w = t_task_w
+    else:
+        t_b1_w = inv_tf(base_transform(cfg.base1))
+        t_b2_w = inv_tf(base_transform(cfg.base2))
 
     next_sync_id = _INITIAL_SYNC_ID
     used_procs: set[str] = set()
@@ -1240,6 +1298,8 @@ def compile_batch_timing_rapid(
         timing_mode=timing_mode,
         wobj_mode=wobj_mode,
         total_sync_count=total_sync_count,
+        enable_world_zones=enable_world_zones,
+        task_frame=task_frame,
     )
     rob2_mod = _emit_task_module(
         is_rob1=False,
@@ -1248,6 +1308,8 @@ def compile_batch_timing_rapid(
         timing_mode=timing_mode,
         wobj_mode=wobj_mode,
         total_sync_count=total_sync_count,
+        enable_world_zones=enable_world_zones,
+        task_frame=task_frame,
     )
     bundle = RapidBundle(
         rob1_module=rob1_mod,
@@ -1267,6 +1329,8 @@ def compile_multimove_rapid(
     case_id: str,
     timing_mode: str = "time_t",
     wobj_mode: str = "coordinated_moving",
+    enable_world_zones: bool = True,
+    task_frame: BasePose | None = None,
 ) -> RapidBundle:
     """Compile a single dual-arm cycle into paired OmniCore MultiMove RAPID modules."""
     _validate_case_inputs(
@@ -1281,4 +1345,6 @@ def compile_multimove_rapid(
         cfg,
         timing_mode=timing_mode,
         wobj_mode=wobj_mode,
+        enable_world_zones=enable_world_zones,
+        task_frame=task_frame,
     )

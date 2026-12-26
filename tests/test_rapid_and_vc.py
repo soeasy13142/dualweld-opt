@@ -653,21 +653,43 @@ def test_verifier_rejects_unsafe_error_handlers_and_reused_syncidents() -> None:
 
     # TRYNEXT inside MultiMove main() ERROR handler must fail.
     bad_trynext = bundle.rob1_module.replace(
-        '        TPWrite "DUALWELD_MAIN_ERR|ROB1|ERRNO=" + ValToStr(ERRNO);\n'
-        "        StopMove;\n"
-        "        ClearPath;\n"
-        "        IF bInSyncMove THEN\n"
-        "            bInSyncMove := FALSE;\n"
-        "        ENDIF\n"
-        "        Stop \\AllMoveTasks;\n",
-        '        TPWrite "DUALWELD_MAIN_ERR|ROB1|ERRNO=" + ValToStr(ERRNO);\n'
-        "        TRYNEXT;\n",
+        "        Stop \\AllMoveTasks;\n    ENDPROC\nENDMODULE",
+        "        TRYNEXT;\n    ENDPROC\nENDMODULE",
         1,
     )
     with pytest.raises(ValueError, match="TRYNEXT"):
         verify_rapid_bundle(
             RapidBundle(bad_trynext, bundle.rob2_module, bundle.sync_count, bundle.segment_manifest)
         )
+
+    # Disabling WorldZones omits all WZ* symbols while preserving HOME file logging and sync integrity.
+    no_wz = compile_multimove_rapid(
+        segs,
+        topps,
+        cfg,
+        case_id="no_wz_case",
+        enable_world_zones=False,
+        task_frame=cfg.base2,
+    )
+    for mod in (no_wz.rob1_module, no_wz.rob2_module):
+        assert "WZBoxDef" not in mod
+        assert "WZLimSup" not in mod
+        assert "WZFree" not in mod
+        assert 'Open "HOME:"' in mod
+        assert "Write fLog," in mod
+    # Verify task_frame=cfg.base2 maps ROB_1 wobj0 targets by Rz(180) + [1700, 0, 0] while keeping ROB_2 wobj_part_rob1 invariant.
+    rt_re = re.compile(r"CONST robtarget p1_00001 := \[\[([^,]+),([^,]+),([^,]+)\]")
+    m_base = rt_re.search(bundle.rob1_module)
+    m_tf2 = rt_re.search(no_wz.rob1_module)
+    assert m_base is not None and m_tf2 is not None
+    p_b = [float(m_base.group(i)) for i in (1, 2, 3)]
+    p_t = [float(m_tf2.group(i)) for i in (1, 2, 3)]
+    assert p_t[0] == pytest.approx(1700.0 - p_b[0], abs=2e-3)
+    assert p_t[1] == pytest.approx(-p_b[1], abs=2e-3)
+    assert p_t[2] == pytest.approx(p_b[2], abs=2e-3)
+    p2_re = re.compile(r"CONST robtarget p2_00001 := ([^;]+);")
+    assert p2_re.search(bundle.rob2_module).group(1) == p2_re.search(no_wz.rob2_module).group(1)
+    verify_rapid_bundle(no_wz)
 
     # Reused syncident across distinct sync points must fail.
     reused_r1 = bundle.rob1_module.replace("sync_st_c0_s1", "sync_st_c0_s0")

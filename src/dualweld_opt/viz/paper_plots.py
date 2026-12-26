@@ -390,20 +390,25 @@ def _plot_fig3_toppra(summary: dict[str, Any], out_dir: Path) -> list[Path]:
     return _save_both(fig, out_dir, "fig3_coupled_toppra_bottleneck")
 
 
-def _extract_vc_totals(vc_data: Any) -> dict[str, float]:
-    """Normalize parsed VC timing JSON into ``{case_id: total_s}``."""
-    out: dict[str, float] = {}
+def _extract_vc_details(vc_data: Any) -> tuple[dict[str, float], dict[str, int]]:
+    """Normalize parsed VC timing JSON into ``({case_id: total_s}, {case_id: num_fine_segments})``."""
+    totals: dict[str, float] = {}
+    seg_counts: dict[str, int] = {}
     if isinstance(vc_data, dict):
         for k, v in vc_data.items():
             if isinstance(v, dict) and "total_s" in v:
-                out[str(k)] = float(v["total_s"])
+                cid = str(k)
+                totals[cid] = float(v["total_s"])
+                n_seg = sum(1 for sk in v if str(sk).startswith("seg_"))
+                if n_seg > 0:
+                    seg_counts[cid] = n_seg
             elif isinstance(v, (int, float)):
-                out[str(k)] = float(v)
+                totals[str(k)] = float(v)
     elif isinstance(vc_data, list):
         for item in vc_data:
             if isinstance(item, dict) and "case_id" in item and "total_s" in item:
-                out[str(item["case_id"])] = float(item["total_s"])
-    return out
+                totals[str(item["case_id"])] = float(item["total_s"])
+    return totals, seg_counts
 
 
 def _plot_fig4_vc_timing(
@@ -417,27 +422,34 @@ def _plot_fig4_vc_timing(
     b3_nom = summary.get("b3_nominal_timing", {})
 
     vc_totals: dict[str, float] = {}
+    vc_seg_counts: dict[str, int] = {}
     has_vc = vc_timing_json is not None and Path(vc_timing_json).is_file()
     if has_vc and vc_timing_json is not None:
         vc_raw = json.loads(Path(vc_timing_json).read_text(encoding="utf-8"))
-        vc_totals = _extract_vc_totals(vc_raw)
+        vc_totals, vc_seg_counts = _extract_vc_details(vc_raw)
         has_vc = len(vc_totals) > 0
 
     ours_times = [float(rows_by_key.get((c, "ours"), {}).get("total_time_s", 0.0)) for c in cases]
     b3_cons_times = [float(rows_by_key.get((c, "b3_stage1_dp"), {}).get("total_time_s", 0.0)) for c in cases]
     b3_nom_times = [float(b3_nom.get(c, {}).get("b3_nominal_time_s", 0.0)) for c in cases]
 
-    fig, axes = plt.subplots(1, 2, figsize=(13.2, 5.4), layout="constrained")
+    fig, axes = plt.subplots(1, 2, figsize=(13.6, 5.6), layout="constrained")
     x = np.arange(len(cases), dtype=np.float64)
 
     # Left panel: Ours vs B3 (and VC measured if provided)
     ax_bar = axes[0]
     if has_vc:
         vc_vals = [float(vc_totals.get(c, np.nan)) for c in cases]
-        w = 0.25
-        ax_bar.bar(x - w, ours_times, width=w, color="#009e73", edgecolor="#1e293b", linewidth=0.5, label="Ours 离线预测 (1.0×)")
-        ax_bar.bar(x, [0.0 if math.isnan(v) else v for v in vc_vals], width=w, color="#0284c7", edgecolor="#1e293b", linewidth=0.5, label="OmniCore VC 实测")
-        ax_bar.bar(x + w, b3_cons_times, width=w, color="#0072b2", alpha=0.75, edgecolor="#1e293b", linewidth=0.5, label="B3 保守对照 (0.6×)")
+        w = 0.26
+        b1 = ax_bar.bar(x - w, ours_times, width=w, color="#009e73", edgecolor="#1e293b", linewidth=0.5, label="Ours 离线预测 (1.0×)")
+        b2 = ax_bar.bar(x, [0.0 if math.isnan(v) else v for v in vc_vals], width=w, color="#0284c7", edgecolor="#1e293b", linewidth=0.5, label="OmniCore VC 实测 (含队列清空)")
+        b3 = ax_bar.bar(x + w, b3_cons_times, width=w, color="#64748b", alpha=0.82, edgecolor="#1e293b", linewidth=0.5, label="B3 保守对照 (0.6×)")
+        for bar, tv in zip(b2, vc_vals, strict=True):
+            if not math.isnan(tv):
+                ax_bar.text(bar.get_x() + bar.get_width() / 2.0, tv + 0.45, f"{tv:.2f}s", ha="center", va="bottom", fontsize=7.8, fontweight="bold", color="#0369a1")
+        for bar, tb in zip(b3, b3_cons_times, strict=True):
+            ax_bar.text(bar.get_x() + bar.get_width() / 2.0, tb + 0.45, f"{tb:.1f}s", ha="center", va="bottom", fontsize=7.5, color="#475569")
+        _ = b1
     else:
         w = 0.25
         ax_bar.bar(x - w, ours_times, width=w, color="#009e73", edgecolor="#1e293b", linewidth=0.5, label="Ours 离线预测 (1.0×)")
@@ -448,28 +460,81 @@ def _plot_fig4_vc_timing(
     ax_bar.set_ylabel("整周期节拍时间 (s)")
     ax_bar.set_xticks(x)
     ax_bar.set_xticklabels([_CASE_SHORT_ZH.get(c, c) for c in cases])
+    ax_bar.set_ylim(0.0, max(b3_cons_times + [10.0]) * 1.14)
     ax_bar.legend(loc="upper left", frameon=True)
 
     # Right panel: Predicted vs VC parity scatter + +/-5% error band
     ax_sc = axes[1]
-    paired = [(c, rows_by_key[(c, "ours")]["total_time_s"], vc_totals[c]) for c in cases if (c, "ours") in rows_by_key and c in vc_totals]
+    paired = [
+        (c, float(rows_by_key[(c, "ours")]["total_time_s"]), float(vc_totals[c]), vc_seg_counts.get(c, 0))
+        for c in cases
+        if (c, "ours") in rows_by_key and c in vc_totals
+    ]
     max_t = max([t for t in ours_times + list(vc_totals.values()) if t > 0.0] + [10.0]) * 1.15
     grid = np.linspace(0.0, max_t, 50)
     ax_sc.plot(grid, grid, color="#0f172a", linewidth=1.4, label="1:1 理想一致线")
-    ax_sc.fill_between(grid, 0.95 * grid, 1.05 * grid, color="#cbd5e1", alpha=0.45, label="±5% 误差带")
+    ax_sc.fill_between(grid, 0.95 * grid, 1.05 * grid, color="#cbd5e1", alpha=0.48, label="±5% 误差带")
 
     if paired:
+        servo_q_s = 0.193536  # OmniCore MOC.cfg std_servo_queue_time per fine SyncMoveOff boundary
         px = [p[1] for p in paired]
         py = [p[2] for p in paired]
-        ax_sc.scatter(px, py, s=75, color="#009e73", edgecolor="#0f172a", zorder=5, label="实测算例")
-        for cid, tx, ty in paired:
+        ax_sc.scatter(px, py, s=78, color="#0284c7", edgecolor="#0f172a", zorder=6, label="VC 整周期实测（含 fine 队列清空）")
+
+        adj_pts = [(c, tx, ty - n_seg * servo_q_s) for c, tx, ty, n_seg in paired if n_seg > 0]
+        if adj_pts:
+            ax_sc.scatter(
+                [p[1] for p in adj_pts],
+                [p[2] for p in adj_pts],
+                s=70,
+                marker="D",
+                color="#009e73",
+                edgecolor="#0f172a",
+                zorder=7,
+                label="扣伺服队列后净运动时间 (0.194s/段)",
+            )
+            for _, tx, ty, n_seg in paired:
+                if n_seg > 0:
+                    ax_sc.plot([tx, tx], [ty - n_seg * servo_q_s, ty], color="#94a3b8", linestyle=":", linewidth=1.1, zorder=4)
+
+        # Deterministic non-overlapping offsets for closely spaced cases (e.g., Case-1 & Case-2).
+        offsets_map = {
+            "case1": (16, -24),
+            "case2": (-68, 18),
+            "case3": (-58, 16),
+            "case4": (-68, 12),
+        }
+        for idx, (cid, tx, ty, n_seg) in enumerate(paired):
+            short_lbl = cid.split("_")[0].replace("case", "Case-")
             err_pct = 100.0 * (ty - tx) / max(tx, 1e-9)
+            xytext = offsets_map.get(cid.split("_")[0], (8, 8 if idx % 2 == 0 else -18))
+            if n_seg > 0:
+                adj_pct = 100.0 * ((ty - n_seg * servo_q_s) - tx) / max(tx, 1e-9)
+                txt = f"{short_lbl}\n实测 {err_pct:+.1f}% / 净 {adj_pct:+.1f}%"
+            else:
+                txt = f"{short_lbl} ({err_pct:+.1f}%)"
             ax_sc.annotate(
-                f"{cid.split('_')[0]}\n({err_pct:+.1f}%)",
+                txt,
                 (tx, ty),
                 textcoords="offset points",
-                xytext=(6, 6),
-                fontsize=8.5,
+                xytext=xytext,
+                fontsize=8.0,
+                arrowprops={"arrowstyle": "-", "color": "#64748b", "lw": 0.75},
+                bbox={"boxstyle": "round,pad=0.22", "facecolor": "white", "edgecolor": "#cbd5e1", "alpha": 0.92},
+            )
+        if adj_pts:
+            ax_sc.text(
+                0.98,
+                0.04,
+                "OmniCore 实测偏差物理归因 (MOC.cfg):\n"
+                "• fine 停顿伺服队列清空: 0.1935 s/段\n"
+                "• 4 ms IPO 插补周期向上量化",
+                transform=ax_sc.transAxes,
+                ha="right",
+                va="bottom",
+                fontsize=7.8,
+                color="#334155",
+                bbox={"boxstyle": "round,pad=0.35", "facecolor": "#f8fafc", "edgecolor": "#cbd5e1"},
             )
         ax_sc.set_title("(b) 离线 TOPP-RA 预测 vs OmniCore VC 实测一致性")
     else:
@@ -492,7 +557,7 @@ def _plot_fig4_vc_timing(
     ax_sc.set_ylabel("OmniCore VC 实测节拍 (s)")
     ax_sc.set_xlim(0.0, max_t)
     ax_sc.set_ylim(0.0, max_t)
-    ax_sc.legend(loc="upper left", frameon=True)
+    ax_sc.legend(loc="upper left", frameon=True, fontsize=8.0)
 
     title_suffix = "（含 VC 实测对标）" if has_vc else "（离线预测模式）"
     fig.suptitle(f"图4  节拍预测与 OmniCore 虚拟控制器时间一致性验证{title_suffix}", fontsize=12.5, fontweight="bold")

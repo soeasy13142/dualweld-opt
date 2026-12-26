@@ -102,14 +102,10 @@ MODULE Module1
     VAR syncident sync_of_c3_s8;
     VAR syncident sync_en_c3_s8;
 
-    ! Temporary WorldZones envelope interlock (active by default in main()).
-    ! Optional: bind a wzstationary / WZLimSup \Stat version to POWER_ON for permanent interlock.
-    VAR wztemporary wz_shared;
-    VAR shapedata vol_shared;
-    VAR bool bWZActive := FALSE;
+    ! WorldZones disabled (--no-wz) for controllers using SafeMove without option 3108-1.
     VAR bool bInSyncMove := FALSE;
-    CONST pos pWzLow := [-950.0,-1600.0,0.0];
-    CONST pos pWzHigh := [2650.0,1600.0,2200.0];
+    VAR iodev fLog;
+    VAR bool bLogOpen := FALSE;
 
     VAR clock clkCase;
     VAR clock clkSeg;
@@ -141,7 +137,6 @@ MODULE Module1
     CONST speeddata v_c0_s1 := [59.8,180.0,5000,1000];
     CONST zonedata z_c0_s1 := [FALSE,0.225,0.290,0.290,0.034,0.290,0.034];
     CONST weld_meta m_c0_s1 := ["case1_ortho_saddle",1,"weld","seam_0",5.9368];
-    CONST jointtarget j2_0002 := [[10.310,-23.078,6.377,35.659,86.092,-46.526],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00018 := [[40.194,-37.462,380.778],[0.270611,0.024881,-0.881972,-0.385066],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00019 := [[41.447,-36.061,381.410],[0.274114,0.036993,-0.884349,-0.376058],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00020 := [[42.658,-34.619,382.033],[0.279234,0.046810,-0.886832,-0.365193],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -311,7 +306,6 @@ MODULE Module1
     CONST speeddata v_c0_s2 := [206.3,180.0,5000,1000];
     CONST zonedata z_c0_s2 := [FALSE,0.256,0.329,0.329,0.038,0.329,0.038];
     CONST weld_meta m_c0_s2 := ["case1_ortho_saddle",2,"retract","seam_0",0.3879];
-    CONST jointtarget j2_0003 := [[10.310,-23.078,6.377,35.659,86.092,-46.526],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00184 := [[39.291,-39.368,380.558],[0.267823,0.010478,-0.879456,-0.393341],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00185 := [[40.478,-41.009,381.794],[0.267788,0.010478,-0.879456,-0.393366],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00186 := [[42.051,-43.191,383.443],[0.267744,0.010478,-0.879455,-0.393398],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -332,7 +326,6 @@ MODULE Module1
     CONST speeddata v_c0_s3 := [402.1,180.0,5000,1000];
     CONST zonedata z_c0_s3 := [FALSE,0.400,0.600,0.600,0.060,0.600,0.060];
     CONST weld_meta m_c0_s3 := ["case1_ortho_saddle",3,"unwind","seam_0",1.8969];
-    CONST jointtarget j2_0004 := [[10.175,-19.880,-3.394,35.627,91.510,-42.799],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00201 := [[74.762,-95.708,423.915],[0.262664,-0.001035,-0.879518,-0.396804],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00202 := [[72.231,-97.632,423.915],[0.257448,-0.012547,-0.879430,-0.400209],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00203 := [[69.651,-99.489,423.915],[0.252187,-0.024058,-0.879190,-0.403544],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -409,7 +402,7 @@ MODULE Module1
     CONST speeddata v_c1_s0 := [189.8,180.0,5000,1000];
     CONST zonedata z_c1_s0 := [FALSE,0.253,0.326,0.326,0.038,0.326,0.038];
     CONST weld_meta m_c1_s0 := ["case2_oblique_saddle45",0,"approach","seam_0",0.4217];
-    CONST jointtarget j2_0005 := [[-14.370,-7.748,-24.646,22.969,86.920,-26.830],[9E9,9E9,9E9,9E9,9E9,9E9]];
+    CONST jointtarget j2_0002 := [[-14.370,-7.748,-24.646,22.969,86.920,-26.830],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00274 := [[169.169,-113.108,410.532],[0.321840,-0.169743,-0.776806,-0.513984],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00275 := [[168.735,-111.797,410.078],[0.321814,-0.169737,-0.776805,-0.514002],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00276 := [[168.080,-109.825,409.401],[0.321778,-0.169728,-0.776804,-0.514029],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -432,7 +425,6 @@ MODULE Module1
     CONST speeddata v_c1_s1 := [80.3,180.0,5000,1000];
     CONST zonedata z_c1_s1 := [FALSE,0.400,0.600,0.600,0.060,0.600,0.060];
     CONST weld_meta m_c1_s1 := ["case2_oblique_saddle45",1,"weld","seam_0",5.6591];
-    CONST jointtarget j2_0006 := [[-14.412,-11.454,-13.084,23.356,79.711,-29.973],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00293 := [[145.519,-39.957,390.152],[0.329912,-0.160214,-0.781213,-0.505169],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00294 := [[147.671,-38.729,390.704],[0.337395,-0.150315,-0.785480,-0.496580],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00295 := [[149.797,-37.456,391.261],[0.344762,-0.139812,-0.789807,-0.487643],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -596,7 +588,6 @@ MODULE Module1
     CONST speeddata v_c1_s2 := [189.8,180.0,5000,1000];
     CONST zonedata z_c1_s2 := [FALSE,0.253,0.326,0.326,0.038,0.326,0.038];
     CONST weld_meta m_c1_s2 := ["case2_oblique_saddle45",2,"retract","seam_0",0.4217];
-    CONST jointtarget j2_0007 := [[-14.412,-11.454,-13.084,23.356,79.711,-29.973],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00453 := [[143.626,-41.880,389.778],[0.321839,-0.169744,-0.776806,-0.513984],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00454 := [[144.194,-43.360,390.136],[0.321814,-0.169739,-0.776805,-0.514003],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00455 := [[145.041,-45.573,390.676],[0.321777,-0.169732,-0.776804,-0.514030],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -619,7 +610,6 @@ MODULE Module1
     CONST speeddata v_c1_s3 := [675.5,180.0,5000,1000];
     CONST zonedata z_c1_s3 := [FALSE,0.400,0.600,0.600,0.060,0.600,0.060];
     CONST weld_meta m_c1_s3 := ["case2_oblique_saddle45",3,"unwind","seam_0",1.8969];
-    CONST jointtarget j2_0008 := [[-14.370,-7.748,-24.646,22.969,86.920,-26.830],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00472 := [[166.348,-118.156,410.759],[0.315098,-0.179900,-0.774518,-0.518143],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00473 := [[163.199,-122.470,410.759],[0.308288,-0.190023,-0.772096,-0.522223],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00474 := [[159.937,-126.700,410.759],[0.301426,-0.200113,-0.769543,-0.526214],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -696,7 +686,7 @@ MODULE Module1
     CONST speeddata v_c2_s0 := [192.7,180.0,5000,1000];
     CONST zonedata z_c2_s0 := [FALSE,0.254,0.327,0.327,0.038,0.327,0.038];
     CONST weld_meta m_c2_s0 := ["case3_curved_manifold",0,"approach","seam_0",0.4154];
-    CONST jointtarget j2_0009 := [[7.895,-16.347,-20.776,27.975,86.920,-25.942],[9E9,9E9,9E9,9E9,9E9,9E9]];
+    CONST jointtarget j2_0003 := [[7.895,-16.347,-20.776,27.975,86.920,-25.942],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00545 := [[13.731,-133.257,381.232],[0.148919,-0.283628,-0.866565,-0.382679],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00546 := [[13.719,-132.206,380.224],[0.148889,-0.283623,-0.866563,-0.382699],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00547 := [[13.698,-130.622,378.711],[0.148847,-0.283617,-0.866560,-0.382726],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -719,7 +709,6 @@ MODULE Module1
     CONST speeddata v_c2_s1 := [110.9,180.0,5000,1000];
     CONST zonedata z_c2_s1 := [FALSE,0.087,0.111,0.111,0.020,0.111,0.020];
     CONST weld_meta m_c2_s1 := ["case3_curved_manifold",1,"weld","seam_0",10.3765];
-    CONST jointtarget j2_0010 := [[8.681,-20.031,-9.572,27.880,79.966,-28.901],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00564 := [[13.339,-72.864,329.608],[0.159060,-0.288903,-0.866527,-0.374655],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00565 := [[16.256,-71.753,330.374],[0.169542,-0.294280,-0.866434,-0.365987],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00566 := [[19.207,-70.643,331.007],[0.180622,-0.299897,-0.866223,-0.356505],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -976,7 +965,6 @@ MODULE Module1
     CONST speeddata v_c2_s2 := [192.7,180.0,5000,1000];
     CONST zonedata z_c2_s2 := [FALSE,0.254,0.327,0.327,0.038,0.327,0.038];
     CONST weld_meta m_c2_s2 := ["case3_curved_manifold",2,"retract","seam_0",0.4154];
-    CONST jointtarget j2_0011 := [[8.681,-20.031,-9.572,27.880,79.966,-28.901],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00817 := [[10.511,-74.590,329.229],[0.148919,-0.283629,-0.866565,-0.382679],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00818 := [[10.627,-75.839,330.256],[0.148889,-0.283626,-0.866562,-0.382699],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00819 := [[10.796,-77.704,331.798],[0.148846,-0.283621,-0.866559,-0.382726],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -999,7 +987,6 @@ MODULE Module1
     CONST speeddata v_c2_s3 := [445.2,180.0,5000,1000];
     CONST zonedata z_c2_s3 := [FALSE,0.400,0.600,0.600,0.060,0.600,0.060];
     CONST weld_meta m_c2_s3 := ["case3_curved_manifold",3,"unwind","seam_0",1.8969];
-    CONST jointtarget j2_0012 := [[7.895,-16.347,-20.776,27.975,86.920,-25.942],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00836 := [[10.230,-134.094,381.736],[0.143912,-0.294950,-0.862779,-0.384586],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00837 := [[6.716,-134.316,381.736],[0.138866,-0.306218,-0.858844,-0.386437],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00838 := [[3.198,-134.446,381.736],[0.133796,-0.317434,-0.854762,-0.388221],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -1076,7 +1063,7 @@ MODULE Module1
     CONST speeddata v_c3_s0 := [239.7,180.0,5000,1000];
     CONST zonedata z_c3_s0 := [FALSE,0.276,0.355,0.355,0.041,0.355,0.041];
     CONST weld_meta m_c3_s0 := ["case4_ribbed_frame_multi",0,"approach","seam_0",0.3340];
-    CONST jointtarget j2_0013 := [[-0.802,-11.078,8.190,62.325,72.805,-60.526],[9E9,9E9,9E9,9E9,9E9,9E9]];
+    CONST jointtarget j2_0004 := [[-0.802,-11.078,8.190,62.325,72.805,-60.526],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00909 := [[-90.314,-89.105,406.474],[0.120601,-0.237667,-0.887833,-0.375131],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00910 := [[-90.316,-87.489,404.742],[0.120488,-0.237658,-0.887840,-0.375155],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00911 := [[-90.330,-84.778,401.864],[0.120316,-0.237644,-0.887852,-0.375191],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -1095,7 +1082,6 @@ MODULE Module1
     CONST speeddata v_c3_s1 := [48.5,180.0,5000,1000];
     CONST zonedata z_c3_s1 := [FALSE,0.400,0.543,0.543,0.060,0.543,0.060];
     CONST weld_meta m_c3_s1 := ["case4_ribbed_frame_multi",1,"weld","seam_0",5.9819];
-    CONST jointtarget j2_0014 := [[2.233,-11.466,15.460,64.104,66.989,-65.606],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00924 := [[-92.122,-30.656,352.402],[0.118562,-0.215481,-0.894387,-0.373608],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00925 := [[-90.104,-28.328,353.408],[0.118598,-0.177598,-0.906620,-0.363915],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_00926 := [[-89.145,-27.113,353.887],[0.119708,-0.158684,-0.912519,-0.357489],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -1263,7 +1249,6 @@ MODULE Module1
     CONST speeddata v_c3_s2 := [239.7,180.0,5000,1000];
     CONST zonedata z_c3_s2 := [FALSE,0.276,0.355,0.355,0.041,0.355,0.041];
     CONST weld_meta m_c3_s2 := ["case4_ribbed_frame_multi",2,"retract","seam_0",0.3340];
-    CONST jointtarget j2_0015 := [[2.233,-11.466,15.460,64.104,66.989,-65.606],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01088 := [[-93.128,-32.387,352.419],[0.120601,-0.237669,-0.887832,-0.375130],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01089 := [[-92.952,-34.240,353.990],[0.120487,-0.237666,-0.887839,-0.375154],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01090 := [[-92.672,-37.313,356.621],[0.120313,-0.237661,-0.887849,-0.375189],[0,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -1282,7 +1267,6 @@ MODULE Module1
     CONST speeddata v_c3_s3 := [421.3,180.0,5000,1000];
     CONST zonedata z_c3_s3 := [FALSE,0.400,0.600,0.600,0.060,0.600,0.060];
     CONST weld_meta m_c3_s3 := ["case4_ribbed_frame_multi",3,"unwind","seam_0",1.8969];
-    CONST jointtarget j2_0016 := [[-0.802,-11.078,8.190,62.325,72.805,-60.526],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01103 := [[-92.631,-87.248,407.053],[0.115720,-0.249271,-0.884643,-0.376669],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01104 := [[-94.883,-84.793,407.053],[0.110779,-0.260830,-0.881304,-0.378152],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01105 := [[-97.070,-82.280,407.053],[0.105820,-0.272343,-0.877815,-0.379569],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -1359,7 +1343,6 @@ MODULE Module1
     CONST speeddata v_c3_s4 := [546.2,180.0,5000,1000];
     CONST zonedata z_c3_s4 := [FALSE,0.080,0.103,0.103,0.020,0.103,0.020];
     CONST weld_meta m_c3_s4 := ["case4_ribbed_frame_multi",4,"transition","seam_0_to_seam_1",2.0193];
-    CONST jointtarget j2_0017 := [[-0.802,-11.078,8.190,62.325,72.805,-60.526],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01176 := [[-89.676,-89.733,406.604],[0.120932,-0.237469,-0.888019,-0.374708],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01177 := [[-87.795,-90.001,405.274],[0.121787,-0.236872,-0.888579,-0.373481],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01178 := [[-84.725,-90.434,403.091],[0.123174,-0.235886,-0.889494,-0.371465],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -1431,7 +1414,6 @@ MODULE Module1
     CONST speeddata v_c3_s5 := [154.0,180.0,5000,1000];
     CONST zonedata z_c3_s5 := [FALSE,0.233,0.299,0.299,0.035,0.299,0.035];
     CONST weld_meta m_c3_s5 := ["case4_ribbed_frame_multi",5,"approach","seam_1",0.5222];
-    CONST jointtarget j2_0018 := [[-22.614,12.583,-68.106,28.921,80.027,-23.006],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01244 := [[129.261,-110.171,391.014],[0.109034,-0.306903,-0.850277,-0.413462],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01245 := [[129.504,-109.298,390.031],[0.108956,-0.306875,-0.850275,-0.413508],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01246 := [[129.859,-107.969,388.561],[0.108845,-0.306834,-0.850271,-0.413575],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -1457,7 +1439,6 @@ MODULE Module1
     CONST speeddata v_c3_s6 := [33.3,180.0,5000,1000];
     CONST zonedata z_c3_s6 := [FALSE,0.400,0.600,0.600,0.060,0.600,0.060];
     CONST weld_meta m_c3_s6 := ["case4_ribbed_frame_multi",6,"weld","seam_1",7.8560];
-    CONST jointtarget j2_0019 := [[-21.598,7.146,-50.370,29.660,68.967,-28.642],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01266 := [[136.029,-48.759,340.956],[0.098869,-0.265044,-0.861986,-0.420663],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01267 := [[137.426,-48.428,341.227],[0.092623,-0.234921,-0.868906,-0.425718],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01268 := [[140.154,-47.617,341.893],[0.089963,-0.206929,-0.873850,-0.430667],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -1580,7 +1561,6 @@ MODULE Module1
     CONST speeddata v_c3_s7 := [154.0,180.0,5000,1000];
     CONST zonedata z_c3_s7 := [FALSE,0.233,0.299,0.299,0.035,0.299,0.035];
     CONST weld_meta m_c3_s7 := ["case4_ribbed_frame_multi",7,"retract","seam_1",0.5222];
-    CONST jointtarget j2_0020 := [[-21.598,7.146,-50.370,29.660,68.967,-28.642],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01385 := [[134.627,-49.706,341.199],[0.109032,-0.306907,-0.850276,-0.413462],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01386 := [[134.674,-51.110,342.083],[0.108952,-0.306886,-0.850271,-0.413509],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01387 := [[134.733,-53.197,343.415],[0.108837,-0.306854,-0.850265,-0.413575],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -1606,7 +1586,6 @@ MODULE Module1
     CONST speeddata v_c3_s8 := [562.9,180.0,5000,1000];
     CONST zonedata z_c3_s8 := [FALSE,0.400,0.600,0.600,0.060,0.600,0.060];
     CONST weld_meta m_c3_s8 := ["case4_ribbed_frame_multi",8,"unwind","seam_1",1.8969];
-    CONST jointtarget j2_0021 := [[-22.614,12.583,-68.106,28.921,80.027,-23.006],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01407 := [[126.198,-113.946,391.505],[0.103653,-0.318022,-0.846188,-0.414830],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01408 := [[123.172,-117.210,391.505],[0.098214,-0.329071,-0.841953,-0.416152],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01409 := [[120.061,-120.394,391.505],[0.092758,-0.340063,-0.837573,-0.417402],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
@@ -1681,14 +1660,11 @@ MODULE Module1
     CONST robtarget p2_01478 := [[131.988,-107.185,391.505],[-0.114476,0.295762,0.854223,0.411975],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
     CONST robtarget p2_01479 := [[129.137,-110.603,391.505],[-0.109074,0.306918,0.850278,0.413438],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
 
-    PROC SetupWorldZones()
-        IF bWZActive THEN
-            WZFree wz_shared;
-            bWZActive := FALSE;
+    PROC WriteLog(string sLine)
+        TPWrite sLine;
+        IF bLogOpen THEN
+            Write fLog, sLine;
         ENDIF
-        WZBoxDef \Outside, vol_shared, pWzLow, pWzHigh;
-        WZLimSup \Temp, wz_shared, vol_shared;
-        bWZActive := TRUE;
     ENDPROC
 
     PROC SetLaserPower(bool bState)
@@ -1705,7 +1681,7 @@ MODULE Module1
         ConfJ \Off;
         ConfL \Off;
         ! Segment 0: approach (seam_0) min=0.73mm z=0.256mm
-        MoveAbsJ j2_0001, v_c0_s0, fine, tLaserHead\WObj:=wobj0;
+        MoveAbsJ j2_0001, v500, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c0_s0, task_list;
         ClkReset clkCase;
         ClkStart clkCase;
@@ -1735,9 +1711,8 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c0_s0, task_list;
-        TPWrite "DUALWELD_TIMING|case1_ortho_saddle|0|approach|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case1_ortho_saddle|0|approach|" + ValToStr(Round(nSegTime\Dec:=4));
         ! Segment 1: weld (seam_0) min=0.65mm z=0.225mm
-        MoveAbsJ j2_0002, v_c0_s1, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c0_s1, task_list;
         ClkReset clkSeg;
         ClkStart clkSeg;
@@ -1916,9 +1891,8 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c0_s1, task_list;
-        TPWrite "DUALWELD_TIMING|case1_ortho_saddle|1|weld|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case1_ortho_saddle|1|weld|" + ValToStr(Round(nSegTime\Dec:=4));
         ! Segment 2: retract (seam_0) min=0.73mm z=0.256mm
-        MoveAbsJ j2_0003, v_c0_s2, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c0_s2, task_list;
         ClkReset clkSeg;
         ClkStart clkSeg;
@@ -1946,9 +1920,8 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c0_s2, task_list;
-        TPWrite "DUALWELD_TIMING|case1_ortho_saddle|2|retract|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case1_ortho_saddle|2|retract|" + ValToStr(Round(nSegTime\Dec:=4));
         ! Segment 3: unwind (seam_0) min=3.18mm z=0.400mm
-        MoveAbsJ j2_0004, v_c0_s3, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c0_s3, task_list;
         ClkReset clkSeg;
         ClkStart clkSeg;
@@ -2032,19 +2005,23 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c0_s3, task_list;
-        TPWrite "DUALWELD_TIMING|case1_ortho_saddle|3|unwind|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case1_ortho_saddle|3|unwind|" + ValToStr(Round(nSegTime\Dec:=4));
         ClkStop clkCase;
         nCaseTime := ClkRead(clkCase);
-        TPWrite "DUALWELD_TIMING|case1_ortho_saddle|TOTAL|cycle|" + ValToStr(Round(nCaseTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case1_ortho_saddle|TOTAL|cycle|" + ValToStr(Round(nCaseTime\Dec:=4));
         ConfL \On;
         ConfJ \On;
     ERROR
         SetLaserPower FALSE;
-        TPWrite "DUALWELD_ERR|ROB2|ERRNO=" + ValToStr(ERRNO);
+        WriteLog "DUALWELD_ERR|ROB2|ERRNO=" + ValToStr(ERRNO);
         StopMove;
         ClearPath;
         IF bInSyncMove THEN
             bInSyncMove := FALSE;
+        ENDIF
+        IF bLogOpen THEN
+            Close fLog;
+            bLogOpen := FALSE;
         ENDIF
         Stop \AllMoveTasks;
     ENDPROC
@@ -2054,7 +2031,7 @@ MODULE Module1
         ConfJ \Off;
         ConfL \Off;
         ! Segment 0: approach (seam_0) min=0.73mm z=0.253mm
-        MoveAbsJ j2_0005, v_c1_s0, fine, tLaserHead\WObj:=wobj0;
+        MoveAbsJ j2_0002, v500, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c1_s0, task_list;
         ClkReset clkCase;
         ClkStart clkCase;
@@ -2086,9 +2063,8 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c1_s0, task_list;
-        TPWrite "DUALWELD_TIMING|case2_oblique_saddle45|0|approach|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case2_oblique_saddle45|0|approach|" + ValToStr(Round(nSegTime\Dec:=4));
         ! Segment 1: weld (seam_0) min=2.40mm z=0.400mm
-        MoveAbsJ j2_0006, v_c1_s1, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c1_s1, task_list;
         ClkReset clkSeg;
         ClkStart clkSeg;
@@ -2261,9 +2237,8 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c1_s1, task_list;
-        TPWrite "DUALWELD_TIMING|case2_oblique_saddle45|1|weld|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case2_oblique_saddle45|1|weld|" + ValToStr(Round(nSegTime\Dec:=4));
         ! Segment 2: retract (seam_0) min=0.73mm z=0.253mm
-        MoveAbsJ j2_0007, v_c1_s2, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c1_s2, task_list;
         ClkReset clkSeg;
         ClkStart clkSeg;
@@ -2293,9 +2268,8 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c1_s2, task_list;
-        TPWrite "DUALWELD_TIMING|case2_oblique_saddle45|2|retract|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case2_oblique_saddle45|2|retract|" + ValToStr(Round(nSegTime\Dec:=4));
         ! Segment 3: unwind (seam_0) min=5.34mm z=0.400mm
-        MoveAbsJ j2_0008, v_c1_s3, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c1_s3, task_list;
         ClkReset clkSeg;
         ClkStart clkSeg;
@@ -2379,19 +2353,23 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c1_s3, task_list;
-        TPWrite "DUALWELD_TIMING|case2_oblique_saddle45|3|unwind|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case2_oblique_saddle45|3|unwind|" + ValToStr(Round(nSegTime\Dec:=4));
         ClkStop clkCase;
         nCaseTime := ClkRead(clkCase);
-        TPWrite "DUALWELD_TIMING|case2_oblique_saddle45|TOTAL|cycle|" + ValToStr(Round(nCaseTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case2_oblique_saddle45|TOTAL|cycle|" + ValToStr(Round(nCaseTime\Dec:=4));
         ConfL \On;
         ConfJ \On;
     ERROR
         SetLaserPower FALSE;
-        TPWrite "DUALWELD_ERR|ROB2|ERRNO=" + ValToStr(ERRNO);
+        WriteLog "DUALWELD_ERR|ROB2|ERRNO=" + ValToStr(ERRNO);
         StopMove;
         ClearPath;
         IF bInSyncMove THEN
             bInSyncMove := FALSE;
+        ENDIF
+        IF bLogOpen THEN
+            Close fLog;
+            bLogOpen := FALSE;
         ENDIF
         Stop \AllMoveTasks;
     ENDPROC
@@ -2401,7 +2379,7 @@ MODULE Module1
         ConfJ \Off;
         ConfL \Off;
         ! Segment 0: approach (seam_0) min=0.73mm z=0.254mm
-        MoveAbsJ j2_0009, v_c2_s0, fine, tLaserHead\WObj:=wobj0;
+        MoveAbsJ j2_0003, v500, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c2_s0, task_list;
         ClkReset clkCase;
         ClkStart clkCase;
@@ -2433,9 +2411,8 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c2_s0, task_list;
-        TPWrite "DUALWELD_TIMING|case3_curved_manifold|0|approach|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case3_curved_manifold|0|approach|" + ValToStr(Round(nSegTime\Dec:=4));
         ! Segment 1: weld (seam_0) min=0.25mm z=0.087mm
-        MoveAbsJ j2_0010, v_c2_s1, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c2_s1, task_list;
         ClkReset clkSeg;
         ClkStart clkSeg;
@@ -2701,9 +2678,8 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c2_s1, task_list;
-        TPWrite "DUALWELD_TIMING|case3_curved_manifold|1|weld|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case3_curved_manifold|1|weld|" + ValToStr(Round(nSegTime\Dec:=4));
         ! Segment 2: retract (seam_0) min=0.73mm z=0.254mm
-        MoveAbsJ j2_0011, v_c2_s2, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c2_s2, task_list;
         ClkReset clkSeg;
         ClkStart clkSeg;
@@ -2733,9 +2709,8 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c2_s2, task_list;
-        TPWrite "DUALWELD_TIMING|case3_curved_manifold|2|retract|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case3_curved_manifold|2|retract|" + ValToStr(Round(nSegTime\Dec:=4));
         ! Segment 3: unwind (seam_0) min=3.52mm z=0.400mm
-        MoveAbsJ j2_0012, v_c2_s3, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c2_s3, task_list;
         ClkReset clkSeg;
         ClkStart clkSeg;
@@ -2819,19 +2794,23 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c2_s3, task_list;
-        TPWrite "DUALWELD_TIMING|case3_curved_manifold|3|unwind|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case3_curved_manifold|3|unwind|" + ValToStr(Round(nSegTime\Dec:=4));
         ClkStop clkCase;
         nCaseTime := ClkRead(clkCase);
-        TPWrite "DUALWELD_TIMING|case3_curved_manifold|TOTAL|cycle|" + ValToStr(Round(nCaseTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case3_curved_manifold|TOTAL|cycle|" + ValToStr(Round(nCaseTime\Dec:=4));
         ConfL \On;
         ConfJ \On;
     ERROR
         SetLaserPower FALSE;
-        TPWrite "DUALWELD_ERR|ROB2|ERRNO=" + ValToStr(ERRNO);
+        WriteLog "DUALWELD_ERR|ROB2|ERRNO=" + ValToStr(ERRNO);
         StopMove;
         ClearPath;
         IF bInSyncMove THEN
             bInSyncMove := FALSE;
+        ENDIF
+        IF bLogOpen THEN
+            Close fLog;
+            bLogOpen := FALSE;
         ENDIF
         Stop \AllMoveTasks;
     ENDPROC
@@ -2841,7 +2820,7 @@ MODULE Module1
         ConfJ \Off;
         ConfL \Off;
         ! Segment 0: approach (seam_0) min=0.79mm z=0.276mm
-        MoveAbsJ j2_0013, v_c3_s0, fine, tLaserHead\WObj:=wobj0;
+        MoveAbsJ j2_0004, v500, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c3_s0, task_list;
         ClkReset clkCase;
         ClkStart clkCase;
@@ -2869,9 +2848,8 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c3_s0, task_list;
-        TPWrite "DUALWELD_TIMING|case4_ribbed_frame_multi|0|approach|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case4_ribbed_frame_multi|0|approach|" + ValToStr(Round(nSegTime\Dec:=4));
         ! Segment 1: weld (seam_0) min=1.21mm z=0.400mm
-        MoveAbsJ j2_0014, v_c3_s1, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c3_s1, task_list;
         ClkReset clkSeg;
         ClkStart clkSeg;
@@ -3048,9 +3026,8 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c3_s1, task_list;
-        TPWrite "DUALWELD_TIMING|case4_ribbed_frame_multi|1|weld|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case4_ribbed_frame_multi|1|weld|" + ValToStr(Round(nSegTime\Dec:=4));
         ! Segment 2: retract (seam_0) min=0.79mm z=0.276mm
-        MoveAbsJ j2_0015, v_c3_s2, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c3_s2, task_list;
         ClkReset clkSeg;
         ClkStart clkSeg;
@@ -3076,9 +3053,8 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c3_s2, task_list;
-        TPWrite "DUALWELD_TIMING|case4_ribbed_frame_multi|2|retract|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case4_ribbed_frame_multi|2|retract|" + ValToStr(Round(nSegTime\Dec:=4));
         ! Segment 3: unwind (seam_0) min=3.33mm z=0.400mm
-        MoveAbsJ j2_0016, v_c3_s3, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c3_s3, task_list;
         ClkReset clkSeg;
         ClkStart clkSeg;
@@ -3162,9 +3138,8 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c3_s3, task_list;
-        TPWrite "DUALWELD_TIMING|case4_ribbed_frame_multi|3|unwind|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case4_ribbed_frame_multi|3|unwind|" + ValToStr(Round(nSegTime\Dec:=4));
         ! Segment 4: transition (seam_0_to_seam_1) min=0.23mm z=0.080mm
-        MoveAbsJ j2_0017, v_c3_s4, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c3_s4, task_list;
         ClkReset clkSeg;
         ClkStart clkSeg;
@@ -3243,9 +3218,8 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c3_s4, task_list;
-        TPWrite "DUALWELD_TIMING|case4_ribbed_frame_multi|4|transition|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case4_ribbed_frame_multi|4|transition|" + ValToStr(Round(nSegTime\Dec:=4));
         ! Segment 5: approach (seam_1) min=0.67mm z=0.233mm
-        MoveAbsJ j2_0018, v_c3_s5, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c3_s5, task_list;
         ClkReset clkSeg;
         ClkStart clkSeg;
@@ -3278,9 +3252,8 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c3_s5, task_list;
-        TPWrite "DUALWELD_TIMING|case4_ribbed_frame_multi|5|approach|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case4_ribbed_frame_multi|5|approach|" + ValToStr(Round(nSegTime\Dec:=4));
         ! Segment 6: weld (seam_1) min=1.46mm z=0.400mm
-        MoveAbsJ j2_0019, v_c3_s6, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c3_s6, task_list;
         ClkReset clkSeg;
         ClkStart clkSeg;
@@ -3412,9 +3385,8 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c3_s6, task_list;
-        TPWrite "DUALWELD_TIMING|case4_ribbed_frame_multi|6|weld|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case4_ribbed_frame_multi|6|weld|" + ValToStr(Round(nSegTime\Dec:=4));
         ! Segment 7: retract (seam_1) min=0.67mm z=0.233mm
-        MoveAbsJ j2_0020, v_c3_s7, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c3_s7, task_list;
         ClkReset clkSeg;
         ClkStart clkSeg;
@@ -3447,9 +3419,8 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c3_s7, task_list;
-        TPWrite "DUALWELD_TIMING|case4_ribbed_frame_multi|7|retract|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case4_ribbed_frame_multi|7|retract|" + ValToStr(Round(nSegTime\Dec:=4));
         ! Segment 8: unwind (seam_1) min=4.45mm z=0.400mm
-        MoveAbsJ j2_0021, v_c3_s8, fine, tLaserHead\WObj:=wobj0;
         WaitSyncTask sync_st_c3_s8, task_list;
         ClkReset clkSeg;
         ClkStart clkSeg;
@@ -3533,37 +3504,47 @@ MODULE Module1
         ClkStop clkSeg;
         nSegTime := ClkRead(clkSeg);
         WaitSyncTask sync_en_c3_s8, task_list;
-        TPWrite "DUALWELD_TIMING|case4_ribbed_frame_multi|8|unwind|" + ValToStr(Round(nSegTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case4_ribbed_frame_multi|8|unwind|" + ValToStr(Round(nSegTime\Dec:=4));
         ClkStop clkCase;
         nCaseTime := ClkRead(clkCase);
-        TPWrite "DUALWELD_TIMING|case4_ribbed_frame_multi|TOTAL|cycle|" + ValToStr(Round(nCaseTime\Dec:=4));
+        WriteLog "DUALWELD_TIMING|case4_ribbed_frame_multi|TOTAL|cycle|" + ValToStr(Round(nCaseTime\Dec:=4));
         ConfL \On;
         ConfJ \On;
     ERROR
         SetLaserPower FALSE;
-        TPWrite "DUALWELD_ERR|ROB2|ERRNO=" + ValToStr(ERRNO);
+        WriteLog "DUALWELD_ERR|ROB2|ERRNO=" + ValToStr(ERRNO);
         StopMove;
         ClearPath;
         IF bInSyncMove THEN
             bInSyncMove := FALSE;
         ENDIF
+        IF bLogOpen THEN
+            Close fLog;
+            bLogOpen := FALSE;
+        ENDIF
         Stop \AllMoveTasks;
     ENDPROC
 
     PROC main()
-        SetupWorldZones;
+        Open "HOME:" \File:="dualweld_timing_rob2.log", fLog \Write;
+        bLogOpen := TRUE;
         AccSet 60, 60;
         RunCase_case1_ortho_saddle;
         RunCase_case2_oblique_saddle45;
         RunCase_case3_curved_manifold;
         RunCase_case4_ribbed_frame_multi;
-        IF bWZActive THEN
-            WZFree wz_shared;
-            bWZActive := FALSE;
+        IF bLogOpen THEN
+            Close fLog;
+            bLogOpen := FALSE;
         ENDIF
     ERROR
         SetLaserPower FALSE;
         TPWrite "DUALWELD_MAIN_ERR|ROB2|ERRNO=" + ValToStr(ERRNO);
+        IF bLogOpen THEN
+            Write fLog, "DUALWELD_MAIN_ERR|ROB2|ERRNO=" + ValToStr(ERRNO);
+            Close fLog;
+            bLogOpen := FALSE;
+        ENDIF
         StopMove;
         ClearPath;
         IF bInSyncMove THEN

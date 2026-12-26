@@ -92,6 +92,7 @@ def _emit_calibration_task_module(
     task = f"T_{tag}"
     tool = cfg.gripper if is_rob1 else cfg.laser_head
     acc_pct, ramp_pct = cfg.acc_set_pct
+    log_file = f"dualweld_cal_{tag.lower()}.log"
 
     lines: list[str] = [
         "MODULE Module1",
@@ -110,6 +111,8 @@ def _emit_calibration_task_module(
         "    VAR num nProbeSec := 0;",
         "    VAR robtarget rtCal;",
         "    VAR string sOut;",
+        "    VAR iodev fLog;",
+        "    VAR bool bLogOpen := FALSE;",
         "",
     ]
 
@@ -121,7 +124,7 @@ def _emit_calibration_task_module(
         q_step[j_idx] += step_deg
         lines.append(f"    {_fmt_jointtarget(f'jDynP{j_idx + 1}', np.deg2rad(q_step))}")
 
-    lines.extend(["", "    PROC RunFkCalibration()"])
+    lines.extend(["", "    PROC WriteLog(string sLine)", "        TPWrite sLine;", "        IF bLogOpen THEN", "            Write fLog, sLine;", "        ENDIF", "    ENDPROC", "", "    PROC RunFkCalibration()"])
     for idx in range(q_samples_deg.shape[0]):
         lines.extend(
             [
@@ -130,13 +133,13 @@ def _emit_calibration_task_module(
                 " + ValToStr(Round(rtCal.trans.x\\Dec:=3));",
                 '        sOut := sOut + "|" + ValToStr(Round(rtCal.trans.y\\Dec:=3));',
                 '        sOut := sOut + "|" + ValToStr(Round(rtCal.trans.z\\Dec:=3));',
-                "        TPWrite sOut;",
+                "        WriteLog sOut;",
                 f'        sOut := "DUALWELD_CAL|{tag}|{idx}|ORI|"'
                 " + ValToStr(Round(rtCal.rot.q1\\Dec:=5));",
                 '        sOut := sOut + "|" + ValToStr(Round(rtCal.rot.q2\\Dec:=5));',
                 '        sOut := sOut + "|" + ValToStr(Round(rtCal.rot.q3\\Dec:=5));',
                 '        sOut := sOut + "|" + ValToStr(Round(rtCal.rot.q4\\Dec:=5));',
-                "        TPWrite sOut;",
+                "        WriteLog sOut;",
             ]
         )
     lines.extend(["    ENDPROC", "", "    PROC RunDynAccProbe()"])
@@ -155,7 +158,7 @@ def _emit_calibration_task_module(
                 f"        MoveAbsJ jDynP{j_idx + 1}, v1000, fine, {tool.name}\\WObj:=wobj0;",
                 "        ClkStop clkProbe;",
                 "        nProbeSec := ClkRead(clkProbe);",
-                f'        TPWrite "DUALWELD_DYN|{tag}|{j_label}|" + ValToStr(Round(nProbeSec\\Dec:=4));',
+                f'        WriteLog "DUALWELD_DYN|{tag}|{j_label}|" + ValToStr(Round(nProbeSec\\Dec:=4));',
                 f"        MoveAbsJ jDynBase, v500, fine, {tool.name}\\WObj:=wobj0;",
             ]
         )
@@ -168,10 +171,24 @@ def _emit_calibration_task_module(
             "    ENDPROC",
             "",
             "    PROC main()",
+            f'        Open "HOME:" \\File:="{log_file}", fLog \\Write;',
+            "        bLogOpen := TRUE;",
             "        WaitSyncTask sync_cal_start, task_list;",
             "        RunFkCalibration;",
             "        WaitSyncTask sync_cal_end, task_list;",
             "        RunDynAccProbe;",
+            "        IF bLogOpen THEN",
+            "            Close fLog;",
+            "            bLogOpen := FALSE;",
+            "        ENDIF",
+            "    ERROR",
+            "        IF bLogOpen THEN",
+            "            Close fLog;",
+            "            bLogOpen := FALSE;",
+            "        ENDIF",
+            "        StopMove;",
+            "        ClearPath;",
+            "        Stop \\AllMoveTasks;",
             "    ENDPROC",
             "ENDMODULE",
             "",

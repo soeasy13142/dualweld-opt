@@ -12,9 +12,9 @@
 |---|---|---|
 | **RobotStudio** | `ABB RobotStudio 2026.4.1`（`26.4.11940.1`，Premium，`.NET 10`） | 桌面端已启用内置 MCP 服务 |
 | **控制器系统** | `OmniCore RobotWare 8.3.1`（`8.3.0.1`） | 安装于本机 `%LOCALAPPDATA%\ABB\RobotWare` |
-| **必选系统选项** | `MultiMove Coordinated`（`mrss`）+ `World Zones`（`wz`） | 支撑 `SyncMoveOn`、协调移动 `wobj` 与 `WZLimSup` 安全区 |
-| **持件臂 `ROB_1`** | `IRB 2600-20/1.65`（模型包 `irb1_2600`） | 装夹 `tGripper`（12 kg 工件+旋转夹具，TCP `[0, 0, 140] mm`） |
-| **焊枪臂 `ROB_2`** | `IRB 1600-10/1.45`（模型包 `irb2_1600`） | 装夹 `tLaserHead`（4.5 kg 45° 光纤激光头，TCP `[120, 0, 260] mm`） |
+| **必选系统选项** | `3102-1 MultiMove Coordinated` + `3114-1 Multitasking`（`3108-1 World Zones` 可选） | 支撑 `SyncMoveOn` 与协调移动 `wobj`；若控制器使用 `3043-11 SafeMove` 且未勾选 `3108-1`，导出时加 `--no-wz` 即可 |
+| **持件臂 `ROB_1`** | `IRB 2600-20/1.65 Type C` | 装夹 `tGripper`（12 kg 工件+旋转夹具，TCP `[0, 0, 140] mm`） |
+| **焊枪臂 `ROB_2`** | `IRB 1600-10/1.45` | 装夹 `tLaserHead`（4.5 kg 45° 光纤激光头，TCP `[120, 0, 260] mm`） |
 | **Python 离线链** | `uv` + Python `>=3.12,<3.14` | 避开系统全局 Python 3.15.3；`DualWeld-Opt` 保持与 Named Pipe 零耦合 |
 
 > **为什么需要桌面端手动建空站？**
@@ -29,7 +29,8 @@
 在工作站构建前，先在 `dualweld-opt` 仓库根目录导出完整的清单、STL 网格、20 点标定程序、单案例程序与 4 算例批测程序：
 
 ```bash
-uv run --python 3.12 dualweld-opt export-rs --case case2_oblique_saddle45 --batch --out artifacts/rs_export
+# 若虚拟控制器未启用 3108-1 World Zones 且 MultiMove 共享任务坐标系位于 ROB_2 基座（From Layout 实测）：
+uv run --python 3.12 dualweld-opt export-rs --case case2_oblique_saddle45 --batch --no-wz --task-frame rob2_base --out artifacts/rs_export
 ```
 
 导出结果核对（参考 [station_manifest.json](../artifacts/rs_export/station_manifest.json)）：
@@ -74,6 +75,10 @@ uv run --python 3.12 dualweld-opt export-rs --case case2_oblique_saddle45 --batc
    - 两组基座局部安全包围盒已自动由世界围栏 `[-1600, 1600] × [-1800, 1800] × [0, 2200] mm` 换算为 `pWzLow := [-950.0, -1600.0, 0.0]` 与 `pWzHigh := [2650.0, 1600.0, 2200.0]`。
 4. **MultiMove `ERROR` 处理禁用 `TRYNEXT`**
    - 双任务 `SyncMoveOn` 异常中断时禁止在 `main()` 或子程序的 `ERROR` 块中使用 `TRYNEXT`。编译器已在双任务 `ERROR` 块中强制生成 `SetLaserPower FALSE`（仅 `T_ROB2`）+ `StopMove;` + `ClearPath;` + `Stop \AllMoveTasks;`，确保任一臂触发异常时同步停光与清路径安全停机。
+5. **实测避坑总结（OmniCore RW 8.3.1 真机经验）**
+   - **共享任务坐标系（Shared Task Frame）**：使用 RobotStudio「从布局创建系统」生成 MultiMove 控制器时，`T_ROB1` 与 `T_ROB2` 共享同一套 `wobj0` 任务坐标系，其原点默认落在站内首个导入机械臂的基座上（实测 `IRB 1600` 先导入时，共享 `wobj0` 位于 `ROB_2` 基座 `(0, +850, 0), Rz = -90°`）。导出时通过 `--task-frame rob2_base` 将 `T_ROB1` 的 `wobj0` 目标点精准映射至共享任务系，而 `T_ROB2` 在 `wobj_part_rob1`（附着于 `ROB_1` 法兰）下的目标点天然与任务系无关；
+   - **`HOME:` 文件遥测替代 `TPWrite` 抓取**：RobotStudio 2026 中 `TPWrite` 仅输出至 Virtual FlexPendant，不会出现在 MCP `outputwindow_list_messages` 或事件日志中。`DualWeld-Opt` 标定与焊接模块已内置 `WriteLog` 双写机制，在 `TPWrite` 的同时同步落盘至 `Controller1/HOME/dualweld_{cal,timing}_rob{1,2}.log`（均位于 `SyncMoveOn..SyncMoveOff` 锁步块之外，零时序抖动）；
+   - **大模块加载策略**：对于 `3,500+` 行（`~360 KB`）的 4 算例批测模块，推荐在 RobotStudio RAPID 树中右键 `Module1 -> Load Module` 直接从磁盘加载后按 `Ctrl+Shift+S`（Apply All），10 秒即可完成且可彻底规避 MCP UI Diff 3 分钟超时。
 
 ---
 
@@ -115,5 +120,8 @@ uv run --python 3.12 dualweld-opt export-rs --case case2_oblique_saddle45 --batc
 2. **下发英雄难例程序并全周期运行**（1 次 UI Diff 审批 + `Apply All`）：
    - 加载 [rapid/T_ROB1/Module1.mod](../artifacts/rs_export/rapid/T_ROB1/Module1.mod) 与 [rapid/T_ROB2/Module1.mod](../artifacts/rs_export/rapid/T_ROB2/Module1.mod)（含 `approach -> weld -> retract -> unwind` 四段共 `271` 个 `\ID` 同步指令，其中焊接段 `160` 步，`zonedata = 0.400 mm`）；
    - 启动全周期仿真，核查 EventLog 确认：**`errors = 0`、`fatal errors = 0`**、无 `50024 Corner path failure` 告警，且 `Case-2` 360° 焊接过程中 `ROB_1` 平滑完成连续回转、退绕段安全复位。
-3. **多媒体取证归档**：
-   - 从正视、俯视及马鞍峰局部放大视角录制高清仿真视频与截图，归档至 `artifacts/rs_export/media/`（可用于补充提交或嵌入展示）。
+3. **多媒体取证归档与实测结果（已完成验收）**：
+   - 全部三阶段真控制器实测产物已归档至 `artifacts/vc_verification/`：
+     - Stage 1 标定报告：[calibration_report.json](../artifacts/vc_verification/calibration_report.json)（`ROB_1` 最大 `0.0175 mm / 0.00122°`，`ROB_2` 最大 `0.0170 mm / 0.00160°`，12 轴动态试探全通过）；
+     - Stage 2 批测日志与图 4 回填：[vc_timing.json](../artifacts/vc_verification/vc_timing.json)（`9.708 / 9.640 / 14.380 / 25.044 s`，`1,479` 步 `0` 错误 / `0` 告警；由 `MOC.cfg: -std_servo_queue_time 0.193536 s` 解释每段末 `fine` 队列刷新开销，扣除后纯焊缝净误差 `+3.3% ~ +5.0%`）；
+     - Stage 3 Hero Case-2 多媒体取证：[hero_case2_multimove.gif](../artifacts/vc_verification/hero_case2_multimove.gif)、[hero_case2_multimove.mp4](../artifacts/vc_verification/hero_case2_multimove.mp4)、[hero_case2_diagonal.png](../artifacts/vc_verification/hero_case2_diagonal.png)、[hero_case2_weld_closeup.png](../artifacts/vc_verification/hero_case2_weld_closeup.png) 与 [hero_case2_storyboard.png](../artifacts/vc_verification/hero_case2_storyboard.png)。

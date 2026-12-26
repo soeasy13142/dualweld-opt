@@ -1,0 +1,5 @@
+DUALWELD_TIMING|case2_oblique_saddle45|0|approach|0.62
+DUALWELD_TIMING|case2_oblique_saddle45|1|weld|6.092
+DUALWELD_TIMING|case2_oblique_saddle45|2|retract|0.624
+DUALWELD_TIMING|case2_oblique_saddle45|3|unwind|2.304
+DUALWELD_TIMING|case2_oblique_saddle45|TOTAL|cycle|9.64
