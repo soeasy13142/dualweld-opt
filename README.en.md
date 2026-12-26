@@ -7,11 +7,11 @@
 
 [简体中文](./README.md) | **English**
 
-[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](./pyproject.toml)
+[![Release: v1.0.0](https://img.shields.io/badge/Release-v1.0.0-2ea44f.svg)](https://github.com/soeasy13142/dualweld-opt/releases/tag/v1.0.0)
+[![CI](https://github.com/soeasy13142/dualweld-opt/actions/workflows/ci.yml/badge.svg)](https://github.com/soeasy13142/dualweld-opt/actions/workflows/ci.yml)
 [![ABB RobotStudio 2026](https://img.shields.io/badge/ABB%20RobotStudio-2026.4.1-E30613)](./docs/robotstudio-multimove-guide.md)
 [![OmniCore MultiMove](https://img.shields.io/badge/OmniCore-RW%208.3.1%20MultiMove-0052CC)](./artifacts/rs_export/)
 [![Live VC](https://img.shields.io/badge/Live%20VC-0%20Errors%20%7C%201%2C479%20SyncMoves-16A34A)](./artifacts/vc_verification/vc_timing.json)
-[![Tests](https://img.shields.io/badge/pytest-53%2F53%20Passed-2ea44f)](./tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
 <br />
@@ -64,6 +64,21 @@ Welding 360° spatial pipe intersections or undulating 3D manifolds with a singl
     <td width="50%" align="center">
       <img src="./artifacts/vc_verification/hero_case2_weld_closeup.png" alt="Laser Focal Spot Close-up" />
       <br /><sub><strong>4. Focal Spot Close-up</strong>: 140 mm standoff laser beam hitting the 45° intersection seam cleanly</sub>
+    </td>
+  </tr>
+</table>
+
+### Live ABB RobotStudio 2026 Desktop Screenshots
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./artifacts/vc_verification/rs2026_cell_ui.png" alt="RobotStudio 2026 Cell Main UI" />
+      <br /><sub><strong>RobotStudio 2026 Workcell UI</strong>: dual-arm layout tree, live coordinated welding viewport, and <code>Controller1</code> running in Auto mode with 0 errors</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./artifacts/vc_verification/rs2026_rapid_editor_ui.png" alt="RobotStudio 2026 RAPID Dual-Task Editor" />
+      <br /><sub><strong>MultiMove RAPID Editor & Syntax Check</strong>: <code>T_ROB1 / T_ROB2</code> tasks, <code>SyncMoveOn + \ID + \T + wobj_part_rob1</code> code, and 0 syntax errors on both tasks</sub>
     </td>
   </tr>
 </table>

@@ -7,11 +7,11 @@
 
 **简体中文** | [English](./README.en.md)
 
-[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](./pyproject.toml)
+[![Release: v1.0.0](https://img.shields.io/badge/Release-v1.0.0-2ea44f.svg)](https://github.com/soeasy13142/dualweld-opt/releases/tag/v1.0.0)
+[![CI](https://github.com/soeasy13142/dualweld-opt/actions/workflows/ci.yml/badge.svg)](https://github.com/soeasy13142/dualweld-opt/actions/workflows/ci.yml)
 [![ABB RobotStudio 2026](https://img.shields.io/badge/ABB%20RobotStudio-2026.4.1-E30613)](./docs/robotstudio-multimove-guide.md)
 [![OmniCore MultiMove](https://img.shields.io/badge/OmniCore-RW%208.3.1%20MultiMove-0052CC)](./artifacts/rs_export/)
 [![Live VC](https://img.shields.io/badge/Live%20VC-0%20Errors%20%7C%201%2C479%20SyncMoves-16A34A)](./artifacts/vc_verification/vc_timing.json)
-[![Tests](https://img.shields.io/badge/pytest-53%2F53%20Passed-2ea44f)](./tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
 <br />
@@ -78,6 +78,21 @@
   <img src="./artifacts/vc_verification/hero_case2_diagonal.png" alt="Case-2 对角全局高清图" width="84%" />
 </p>
 </details>
+
+### ABB RobotStudio 2026 真实软件运行截图
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./artifacts/vc_verification/rs2026_cell_ui.png" alt="RobotStudio 2026 双机仿真工作站主界面" />
+      <br /><sub><strong>RobotStudio 2026 工作站主界面</strong>：左侧双机/夹具/焊件树，中间双臂协同焊接实时画面，底部 <code>Controller1</code> 自动运行绿灯与 0 报错日志</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./artifacts/vc_verification/rs2026_rapid_editor_ui.png" alt="RobotStudio 2026 RAPID 双任务编辑器与零报错检查" />
+      <br /><sub><strong>RAPID 双任务代码与语法检查</strong>：左侧 <code>T_ROB1 / T_ROB2</code> 任务树，中间 <code>SyncMoveOn + \ID + \T + wobj_part_rob1</code> 代码，底部双任务检查均为「无错误」</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 

@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  offline-tests:
+    name: Offline Core Suite (Python 3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12 and sync dependencies
+        run: uv sync --python 3.12
+
+      - name: Run core offline unit and compiler tests
+        run: |
+          uv run --python 3.12 pytest -v -W error \
+            tests/test_config_models.py \
+            tests/test_geometry.py \
+            tests/test_kinematics.py \
+            tests/test_collision.py \
+            tests/test_coupled_toppra.py \
+            tests/test_rapid_and_vc.py \
+            tests/test_benchmarks_viz_cli.py
