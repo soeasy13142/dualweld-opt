@@ -1,0 +1,3 @@
+# Generated 3D HTML visualization and compiled RAPID exports should not skew language stats
+artifacts/viz/** linguist-generated=true
+artifacts/rs_export/** linguist-generated=true
