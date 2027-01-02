@@ -1,4 +1,2 @@
-# Exclude generated 3D HTML visualizations and compiled RAPID .mod exports from GitHub language stats
-*.html linguist-generated=true
-*.mod linguist-generated=true
-artifacts/viz/* linguist-vendored=true
+*.html linguist-vendored
+*.mod linguist-vendored
