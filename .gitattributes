@@ -1,3 +1,4 @@
-# Generated 3D HTML visualization and compiled RAPID exports should not skew language stats
-artifacts/viz/** linguist-generated=true
-artifacts/rs_export/** linguist-generated=true
+# Exclude generated 3D HTML visualizations and compiled RAPID .mod exports from GitHub language stats
+*.html linguist-generated=true
+*.mod linguist-generated=true
+artifacts/viz/* linguist-vendored=true
